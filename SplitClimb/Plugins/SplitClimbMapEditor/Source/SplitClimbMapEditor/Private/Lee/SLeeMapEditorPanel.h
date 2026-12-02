@@ -97,6 +97,16 @@ private:
 	FReply HandleEditHoldClicked(FLeeHoldListRowPtr InRow);
 	void HandleRowReferenceToggled(ECheckBoxState NewState, FLeeHoldListRowPtr InRow);
 	TSharedRef<ITableRow> OnGenerateHoldRow(FLeeHoldListRowPtr InRow, const TSharedRef<STableViewBase>& OwnerTable);
+	// 2026.12.01 李奕勋 start
+	/** @brief 路線抓握平面機能の ON/OFF を切り替える。 */
+	void HandleRoutePlaneEnabledToggled(ECheckBoxState NewState);
+
+	/** @brief 基準を解除する（機能の ON/OFF は保持）。 */
+	FReply HandleClearRoutePlaneBase();
+
+	/** @brief 抓点リスト行の「設基准」ボタン。その抓点を基準元に設定する。 */
+	FReply HandleSetRoutePlaneBaseClicked(FLeeHoldListRowPtr InRow);
+	// 2026.12.01 李奕勋 end
 
 	/** @brief 共有ツール実体。 */
 	TSharedPtr<FLeeMapEditorTool> Tool;
@@ -125,6 +135,10 @@ private:
 	TSharedPtr<STextBlock> RockComboText;       //!< 原生配置の選択表示
 	TSharedPtr<STextBlock> RefModeComboText;    //!< 参照モードの選択表示
 	TSharedPtr<STextBlock> CheckModeComboText;  //!< 検査モードの選択表示
+	// 2026.12.01 李奕勋 start
+	TSharedPtr<SCheckBox> RoutePlaneCheckBox;   //!< 路線抓握平面の有効チェック
+	TSharedPtr<STextBlock> RoutePlaneText;      //!< 路線抓握平面の状態表示（基準元・基準 X）
+	// 2026.12.01 李奕勋 end
 	TSharedPtr<SListView<FLeeHoldListRowPtr>> HoldListView; //!< 抓点リスト
 	TArray<FLeeHoldListRowPtr> HoldRows;        //!< 抓点リストの行データ
 	TArray<FLeeRockEntryPtr> RockOptions;       //!< 原生配置オプション

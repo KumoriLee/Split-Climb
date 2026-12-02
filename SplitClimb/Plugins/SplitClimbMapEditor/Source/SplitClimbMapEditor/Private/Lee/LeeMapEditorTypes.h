@@ -29,6 +29,9 @@ namespace LeeMapEditor
 		Rock,      //!< 貼り付け先の岩体コンポーネントを明示指定
 		Hold,      //!< 編集対象の既存抓点を選択
 		Reference  //!< 測量の指定参照抓点を選択
+		// 2026.12.01 李奕勋 start
+		, RouteBase //!< 路線抓握平面の基準元となる既存抓点を選択
+		// 2026.12.01 李奕勋 end
 	};
 
 	/** @brief 検査ボックスのクエリモード。 */
@@ -89,6 +92,26 @@ namespace LeeMapEditor
 
 	/** @brief 外側逆引きプローブを盒体から離して開始する距離（cm）。 */
 	static const double ReverseProbeClearance = 100.0;
+
+	// 2026.12.01 李奕勋 start
+	/** @brief 路線抓握平面インジケータ（基準面の四角形）の半辺長（cm）。 */
+	static const double RoutePlaneIndicatorHalfSize = 100.0;
+
+	/**
+	 * @brief 路線抓握平面モードの共通計算結果。
+	 *        プレビュー・適用・ビューポート描画・パネル状態表示がこの 1 つの計算を共用する。
+	 */
+	struct FLeeRoutePlaneBasis
+	{
+		FVector Center = FVector::ZeroVector;      //!< 盒体中心（ワールド）
+		FVector TargetPoint = FVector::ZeroVector; //!< 目標点（岩面選点＋接線オフセット。横 Y・高さ Z を保持）
+		FVector FaceCenter = FVector::ZeroVector;  //!< 外正面（局所 +Y 面）中心（ワールド）
+		FVector AxisN = FVector::XAxisVector;      //!< 平面法線＝盒体局所 +Y（常に世界 -X）
+		FVector AxisU2 = FVector::YAxisVector;     //!< 面内横軸（回転角適用後）
+		FVector AxisV2 = FVector::ZAxisVector;     //!< 面内縦軸（回転角適用後）
+		bool bValid = false;                       //!< 有効フラグ
+	};
+	// 2026.12.01 李奕勋 end
 
 	/**
 	 * @brief 岩面の錨（アンカー）情報。ヒットコンポーネント上の点・法線と接線座標系を持つ。

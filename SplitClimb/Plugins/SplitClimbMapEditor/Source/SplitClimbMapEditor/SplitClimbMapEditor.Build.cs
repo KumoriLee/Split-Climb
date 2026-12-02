@@ -25,6 +25,11 @@ public class SplitClimbMapEditor : ModuleRules
 			"ContentBrowser",
 			"PropertyEditor",
 			// 2026.11.25 Lee end
+			// 2026.12.01 Lee start
+			// 焼き込み面（LeeClimbSurfaceBake）用：LOD0 MeshDescription 読み取りと原生衝突メッシュ
+			"MeshDescription",
+			"ProceduralMeshComponent",
+			// 2026.12.01 Lee end
 			"EditorFramework",
 			"PlacementMode",
 			"ToolMenus",

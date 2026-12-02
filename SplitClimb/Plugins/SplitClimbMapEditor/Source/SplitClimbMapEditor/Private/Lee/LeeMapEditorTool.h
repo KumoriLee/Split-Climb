@@ -15,6 +15,9 @@ class HHitProxy;
 class UBoxComponent;
 class UBlueprint;
 class UStaticMesh;
+// 2026.12.01 李奕勋 start
+class UStaticMeshComponent;
+// 2026.12.01 李奕勋 end
 struct FViewportClick;
 struct FLeeRockAssetEntry;
 
@@ -233,6 +236,41 @@ public:
 	/** @brief 既存抓点を編集対象として読み込む。 */
 	FString StartEditHold(AActor* InHoldActor);
 
+	// 2026.12.01 李奕勋 start
+	// ---------------------------------------------------------------
+	// 路線抓握平面（第一版・既定 OFF）
+	// ---------------------------------------------------------------
+
+	/** @brief 路線抓握平面機能の ON/OFF を設定する（既定 OFF）。 */
+	void SetRoutePlaneEnabled(bool bInEnabled);
+
+	/** @brief 路線抓握平面機能が ON か。 */
+	bool IsRoutePlaneEnabled() const { return bRoutePlaneEnabled; }
+
+	/** @brief 基準が設定済みか（基準元抓点が有効な場合のみ true）。 */
+	bool HasRoutePlaneBase() const { return bRoutePlaneHasBase && RoutePlaneSourceHold.IsValid(); }
+
+	/** @brief 既存抓点の外正面（局所 +Y 面）中心の世界 X を基準として設定し、機能を ON にする。 */
+	void SetRoutePlaneBaseFromHold(AActor* InHoldActor);
+
+	/** @brief 基準を解除する（機能の ON/OFF は保持。切図・PIE でも呼ばれる）。 */
+	void ClearRoutePlaneBase();
+
+	/** @brief 基準面の世界 X（cm・未設定時は 0）。 */
+	double GetRoutePlaneBaseX() const { return RoutePlaneBaseX; }
+
+	/** @brief 基準元抓点（未設定・失効時は nullptr）。 */
+	AActor* GetRoutePlaneSourceHold() const { return RoutePlaneSourceHold.Get(); }
+
+	/**
+	 * @brief 路線抓握平面モードの共通計算。プレビュー・適用・描画・状態表示がこれを共用する。
+	 *        目標点の横（世界 Y）と高さ（世界 Z）を保持し、外正面を世界 -X へ向けて基準 X に揃える。
+	 * @param OutBasis 計算結果（中心・目標点・外面中心・回転後の軸）。
+	 * @return 抓点配置かつ機能 ON・基準設定済み・プレビュー有効の場合 true。
+	 */
+	bool ComputeRoutePlaneBasis(LeeMapEditor::FLeeRoutePlaneBasis& OutBasis) const;
+	// 2026.12.01 李奕勋 end
+
 	// ---------------------------------------------------------------
 	// 測量
 	// ---------------------------------------------------------------
@@ -295,6 +333,32 @@ private:
 
 	/** @brief Climbable チャンネルでのレイキャスト（抓点拾取用、呼び出し側で真の抓点にフィルタする）。 */
 	bool HoldPickTrace(UWorld* InWorld, const FVector& InStart, const FVector& InDir, FHitResult& OutHit);
+
+	// 2026.12.01 李奕勋 start
+	/**
+	 * @brief 盒体 Ignore 化後の抓点拾取：レイと各抓点盒体（OBB）の幾何交差で最近接の抓点を求める。
+	 *        盒体が Climbable を Block しなくなったため、チャンネルトレースでは抓点を拾えない。
+	 *        物理クエリに依存しない純幾何判定で、既存の IsHoldActor 対象のみを評価する。
+	 * @param InWorld   現在の編集ワールド。
+	 * @param InStart   レイ起点（ワールド）。
+	 * @param InDir     レイ方向（正規化済み想定）。
+	 * @param OutActor  最近接で交差した抓点アクタ（交差なしは nullptr のまま）。
+	 * @param OutDist   起点からの交差距離（cm・交差なしは変更しない）。
+	 * @return 交差した抓点があった場合 true。
+	 */
+	bool PickHoldActorByRay(UWorld* InWorld, const FVector& InStart, const FVector& InDir, AActor*& OutActor, double& OutDist);
+
+	/**
+	 * @brief 正規入口（ApplyHold）の烘焙ソースとなる真实岩体（静的メッシュ）を解決する。
+	 *        ユーザーが明示拾取（AttachOverride）・貼面ヒット（Anchor.Component）で
+	 *        実際に選んだ静的メッシュコンポーネントのみを返す。
+	 *        FindSurface の生成面（UProceduralMeshComponent）は岩体原件ではないため使わない。
+	 *        無効ソース（nullptr）の場合は呼び出し側が変更前に拒否する。
+	 * @param InHoldActor 適用対象の抓点アクタ（ソース解決には使わない・互換用）。
+	 * @return 解決できた場合静的メッシュコンポーネント、無効ソースは nullptr。
+	 */
+	UStaticMeshComponent* ResolveBakeRock(AActor* InHoldActor) const;
+	// 2026.12.01 李奕勋 end
 
 	/** @brief スクリーン座標からワールドレイを生成して面トレースする。 */
 	bool TraceFromScreen(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InX, int32 InY, bool bPickHolds, FHitResult& OutHit);
@@ -377,6 +441,13 @@ private:
 	TWeakObjectPtr<UPrimitiveComponent> AttachOverride;    //!< 明示指定の貼り付け先
 	TWeakObjectPtr<AActor> EditTarget;                     //!< 編集中の既存抓点
 	FTransform EditTargetOriginalTransform = FTransform::Identity; //!< 編集対象の元姿勢
+
+	// 2026.12.01 李奕勋 start
+	bool bRoutePlaneEnabled = false;                       //!< 路線抓握平面機能（既定 OFF）
+	bool bRoutePlaneHasBase = false;                       //!< 基準設定済みフラグ
+	double RoutePlaneBaseX = 0.0;                          //!< 基準面の世界 X（cm）
+	TWeakObjectPtr<AActor> RoutePlaneSourceHold;           //!< 基準元抓点（切図・PIE で解除）
+	// 2026.12.01 李奕勋 end
 
 	// 測量
 	LeeMapEditor::ELeeRefMode RefMode = LeeMapEditor::ELeeRefMode::Nearest3; //!< 参照モード

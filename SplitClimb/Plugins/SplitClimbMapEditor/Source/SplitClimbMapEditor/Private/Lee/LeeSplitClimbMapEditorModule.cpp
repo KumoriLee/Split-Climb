@@ -13,6 +13,13 @@
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 // 2026.11.25 Lee end
+// 2026.12.01 李奕勋 start
+// splitclimb.BakeClimbSurfaces コマンドと PIE 補助輪の新約定判定で使用する
+// （GLevelEditorModeTools は EditorModeManager.h、静的メッシュ判定は StaticMeshComponent.h）
+#include "LeeClimbSurfaceBake.h"
+#include "Components/StaticMeshComponent.h"
+#include "EditorModeManager.h"
+// 2026.12.01 李奕勋 end
 
 #include "Subsystems/PlacementSubsystem.h"
 #include "AssetRegistry/AssetData.h"
@@ -391,16 +398,41 @@ void FLeeSplitClimbMapEditorModule::DrawGrabHoldDebug(UWorld* World)
 			continue;
 		}
 
+		// 2026.12.01 李奕勋 start
 		// 有効な抓点のみ描く：Actor のコリジョン有効・コンポーネント登録済み・
-		// クエリ衝突有効・Climbable（ECC_GameTraceChannel1）を Block する。
-		// GripStrong / GripWeak タグは要求しない（無タグの有効抓点を落とさない）
+		// クエリ衝突有効・Climbable（ECC_GameTraceChannel1）を Ignore（新約定：盒体は圈選専用で、
+		// Climbable は烘焙済みの真实岩面が担当する）。
+		// 旧約定（盒体 Block）のまま迁移（splitclimb.BakeClimbSurfaces）前の抓点は描かない。
+		// GripStrong / GripWeak タグは要求しない（無タグの有効抓点を落とさない）。
+		// 元のコードは消さない
+		//if (!Actor->GetActorEnableCollision()
+		//	|| !BoxComp->IsRegistered()
+		//	|| !BoxComp->IsQueryCollisionEnabled()
+		//	|| BoxComp->GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Block)
+		//{
+		//	continue;
+		//}
 		if (!Actor->GetActorEnableCollision()
 			|| !BoxComp->IsRegistered()
 			|| !BoxComp->IsQueryCollisionEnabled()
-			|| BoxComp->GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Block)
+			|| BoxComp->GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Ignore)
 		{
 			continue;
 		}
+
+		// 生成面（LeeClimbSurfaceBake::FindSurface の戻り値・岩体原件ではない）が
+		// 存在し、登録済み・クエリ有効・Climbable を Block する場合のみ描く。
+		// 盒体だけ Ignore でも生成面が無い／クエリ不能な抓点は攀爬クエリが通らないため
+		// 補助輪を出さない（未烘焙・迁移漏れの抓点を様子見で排除する）
+		UPrimitiveComponent* GeneratedSurface = LeeClimbSurfaceBake::FindSurface(Actor);
+		if (!GeneratedSurface
+			|| !GeneratedSurface->IsRegistered()
+			|| !GeneratedSurface->IsQueryCollisionEnabled()
+			|| GeneratedSurface->GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Block)
+		{
+			continue;
+		}
+		// 2026.12.01 李奕勋 end
 
 		// 盒体の実変換・実寸法を使う。半寸法はスケール込みで X=幅, Y=厚さ（+Y が外向き法線）, Z=高さ
 		const FTransform BoxTransform = BoxComp->GetComponentTransform();
@@ -455,3 +487,94 @@ void FLeeSplitClimbMapEditorModule::DrawGrabHoldDebug(UWorld* World)
 	}
 }
 // 2026.11.25 Lee end
+
+// 2026.12.01 李奕勋 start
+namespace
+{
+	/**
+	 * @brief コンソールコマンド splitclimb.BakeClimbSurfaces の実体。
+	 *        現在のエディタ編集ワールドの既存抓点を対象に、貼附先岩体
+	 *        （ルート盒体の AttachParent・静的メッシュ）をソースとして
+	 *        LeeClimbSurfaceBake::Bake で攀爬面を再烘焙する。
+	 *        無効ソース（懸空・非静的メッシュ）は Bake 前に拒否する。
+	 *        レベルの自動保存は行わない（保存はユーザー操作）。逐点と集計をログへ出す。
+	 */
+	void LeeBakeClimbSurfacesCommand()
+	{
+		UWorld* World = GLevelEditorModeTools().GetWorld();
+		if (!World || !World->IsEditorWorld())
+		{
+			UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+				TEXT("[BakeClimbSurfaces] 没有可用的编辑世界，请在关卡编辑器中打开目标关卡后重试"));
+			return;
+		}
+
+		// 共有ツール実体の抓点一覧（IsHoldActor 判定込み）をそのまま使う
+		const TArray<AActor*> Holds = GetLeeSplitClimbMapEditorTool()->CollectHoldActors();
+		if (Holds.Num() == 0)
+		{
+			UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+				TEXT("[BakeClimbSurfaces] 当前关卡没有抓点，无需烘焙"));
+			return;
+		}
+
+		UE_LOG(LogLeeSplitClimbMapEditor, Log,
+			TEXT("[BakeClimbSurfaces] 开始：世界 %s，抓点 %d 个"),
+			*World->GetName(), Holds.Num());
+
+		int32 OkCount = 0;
+		int32 FailCount = 0;
+		for (AActor* Hold : Holds)
+		{
+			if (!Hold || Hold->IsPendingKillPending())
+			{
+				continue;
+			}
+
+			FString Message;
+			// 一括コマンドの烘焙ソースは「抓点の貼附先岩体」（ルート盒体の AttachParent）を
+			// 静的メッシュコンポーネントへ変換したものに限る。
+			// FindSurface の生成面（UProceduralMeshComponent）は岩体原件ではないためソースに使わない
+			UStaticMeshComponent* Rock = Hold->GetRootComponent()
+				? Cast<UStaticMeshComponent>(Hold->GetRootComponent()->GetAttachParent())
+				: nullptr;
+			if (!Rock)
+			{
+				++FailCount;
+				// 無効ソースは変更前に拒否する（旧生成面の残留を防ぐ）。握り潰さず明確に告知する
+				UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+					TEXT("[BakeClimbSurfaces] %s（%s）：无有效贴附静态网格，已拒绝烘焙（抓点悬空或贴附对象不是静态网格岩体）"),
+					*Hold->GetName(), *Hold->GetActorLabel());
+				continue;
+			}
+
+			if (LeeClimbSurfaceBake::Bake(Hold, Rock, Message))
+			{
+				++OkCount;
+				UE_LOG(LogLeeSplitClimbMapEditor, Log,
+					TEXT("[BakeClimbSurfaces] %s（%s）：岩体 %s / %s，%s"),
+					*Hold->GetName(), *Hold->GetActorLabel(),
+					Rock->GetOwner() ? *Rock->GetOwner()->GetActorLabel() : TEXT("?"),
+					*Rock->GetName(), *Message);
+			}
+			else
+			{
+				++FailCount;
+				UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+					TEXT("[BakeClimbSurfaces] %s（%s）：烘焙被拒绝，%s"),
+					*Hold->GetName(), *Hold->GetActorLabel(), *Message);
+			}
+		}
+
+		UE_LOG(LogLeeSplitClimbMapEditor, Log,
+			TEXT("[BakeClimbSurfaces] 完成：成功 %d，失败 %d。关卡未自动保存，请确认日志后手动保存"),
+			OkCount, FailCount);
+	}
+
+	/** @brief splitclimb.BakeClimbSurfaces の登録（開発用エディタコマンド）。 */
+	FAutoConsoleCommand GCmdLeeBakeClimbSurfaces(
+		TEXT("splitclimb.BakeClimbSurfaces"),
+		TEXT("对当前编辑世界已有抓点与贴附岩体重新烘焙攀爬面（逐点日志与汇总，不自动保存关卡）"),
+		FConsoleCommandDelegate::CreateStatic(LeeBakeClimbSurfacesCommand));
+}
+// 2026.12.01 李奕勋 end

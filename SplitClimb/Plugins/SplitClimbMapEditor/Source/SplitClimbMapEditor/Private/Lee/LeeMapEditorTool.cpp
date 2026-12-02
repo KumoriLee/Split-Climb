@@ -2,6 +2,15 @@
 
 #include "Lee/LeeMapEditorTempWorld.h"
 
+// 2026.12.01 李奕勋 start
+// 盒体の Climbable Ignore 化に伴い、真实岩面の烘焙を別実装（LeeClimbSurfaceBake）に委譲する。
+// 烘焙結果のログ出力のためモジュールヘッダ（LogLeeSplitClimbMapEditor 宣言）も参照する。
+// 幾何拾取の距離計算で TNumericLimits を使う
+#include "LeeClimbSurfaceBake.h"
+#include "Lee/LeeSplitClimbMapEditorModule.h"
+#include "Math/NumericLimits.h"
+// 2026.12.01 李奕勋 end
+
 #include "CanvasItem.h"
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
@@ -143,6 +152,10 @@ void FLeeMapEditorTool::InvalidateWorldReferences()
 	SpecifiedRefs.Reset();
 	AttachOverride = nullptr;
 	LastCheck = LeeMapEditor::FLeeCheckResult();
+	// 2026.12.01 李奕勋 start
+	// 切図・PIE で基準元抓点が失効するため、基準ごと解除する（機能 ON/OFF は保持）
+	ClearRoutePlaneBase();
+	// 2026.12.01 李奕勋 end
 	NotifyChanged();
 }
 
@@ -425,6 +438,17 @@ bool FLeeMapEditorTool::ExecuteViewportPlacementRay(FEditorViewportClient* InVie
 		AActor* HitActor = bHit ? PickHit.GetActor() : nullptr;
 		if (HitActor && IsHoldActor(HitActor))
 		{
+			// 2026.12.01 李奕勋 start
+			// 路線抓握平面の基準元抓点：既存の「編集 / 参照」分岐より先に処理する。
+			// ここで早期 return しないと下の else（Reference 扱い）に誤落下する
+			if (PickMode == LeeMapEditor::ELeePickMode::RouteBase)
+			{
+				SetRoutePlaneBaseFromHold(HitActor);
+				PickMode = LeeMapEditor::ELeePickMode::None;
+				NotifyChanged();
+				return true;
+			}
+			// 2026.12.01 李奕勋 end
 			if (PickMode == LeeMapEditor::ELeePickMode::Hold)
 			{
 				StartEditHold(HitActor);
@@ -572,6 +596,19 @@ void FLeeMapEditorTool::Render(const FSceneView* InView, FPrimitiveDrawInterface
 		PDI->DrawPoint(Anchor.Point, FLinearColor::White, 8.0f, SDPG_Foreground);
 	}
 
+	// 2026.12.01 李奕勋 start
+	// 路線抓握平面モード：共通計算の目標点（岩面選点・UV投影済み）と基準正面（外面中心＝基準 X）を結ぶ
+	// 2 点の偏差線。白＝目標点、シアン＝基準正面点。線は世界 X 方向、単位 cm
+	LeeMapEditor::FLeeRoutePlaneBasis RouteBasis;
+	if (ComputeRoutePlaneBasis(RouteBasis))
+	{
+		const FLinearColor RoutePlaneColor(0.15f, 1.0f, 0.90f);
+		DrawDashedLine(PDI, RouteBasis.TargetPoint, RouteBasis.FaceCenter, RoutePlaneColor, 6.0f, SDPG_Foreground);
+		PDI->DrawPoint(RouteBasis.TargetPoint, FLinearColor::White, 6.0f, SDPG_Foreground);
+		PDI->DrawPoint(RouteBasis.FaceCenter, RoutePlaneColor, 6.0f, SDPG_Foreground);
+	}
+	// 2026.12.01 李奕勋 end
+
 	// 編集対象の元姿勢ゴースト
 	if (EditTarget.IsValid())
 	{
@@ -646,6 +683,26 @@ void FLeeMapEditorTool::DrawHUD(FEditorViewportClient* InViewportClient, FViewpo
 		TextItem.bCentreX = true;
 		Canvas->DrawItem(TextItem);
 	}
+
+	// 2026.12.01 李奕勋 start
+	// 路線抓握平面モード：目標点（岩面選点・UV投影済み）の基準正面（基準 X）からの偏差を cm で表示する。
+	// 符号は 選点 X − 基準正面 X。正＝岩面が +X 向きに深い（基準より +X 側）、負＝基準より -X 側
+	LeeMapEditor::FLeeRoutePlaneBasis RouteBasis;
+	if (ComputeRoutePlaneBasis(RouteBasis))
+	{
+		const double DeviationX = RouteBasis.TargetPoint.X - RouteBasis.FaceCenter.X;
+		const FVector LabelAnchor = (RouteBasis.TargetPoint + RouteBasis.FaceCenter) * 0.5;
+		FVector2D Pixel;
+		if (InView->WorldToPixel(LabelAnchor, Pixel))
+		{
+			FCanvasTextItem TextItem(Pixel / DpiScale,
+				FText::FromString(FString::Printf(TEXT("ΔX%+.1fcm"), DeviationX)),
+				Font, FLinearColor(0.15f, 1.0f, 0.90f));
+			TextItem.bCentreX = true;
+			Canvas->DrawItem(TextItem);
+		}
+	}
+	// 2026.12.01 李奕勋 end
 }
 
 void FLeeMapEditorTool::SetPickMode(LeeMapEditor::ELeePickMode InMode)
@@ -653,6 +710,114 @@ void FLeeMapEditorTool::SetPickMode(LeeMapEditor::ELeePickMode InMode)
 	PickMode = InMode;
 	NotifyChanged();
 }
+
+// 2026.12.01 李奕勋 start
+void FLeeMapEditorTool::SetRoutePlaneEnabled(bool bInEnabled)
+{
+	if (bRoutePlaneEnabled == bInEnabled)
+	{
+		return;
+	}
+	bRoutePlaneEnabled = bInEnabled;
+	LastCheck.bRan = false;
+	NotifyChanged();
+}
+
+void FLeeMapEditorTool::SetRoutePlaneBaseFromHold(AActor* InHoldActor)
+{
+	// 基準元は実際の抓点（BP_ClimbHold 生成クラス＋盒体ルート）に限定する
+	if (!InHoldActor || !IsHoldActor(InHoldActor))
+	{
+		return;
+	}
+	const UBoxComponent* BoxComp = Cast<UBoxComponent>(InHoldActor->GetRootComponent());
+	if (!BoxComp)
+	{
+		return;
+	}
+
+	// 基準は現在の編集ワールドに属する抓点に限る（他ワールドのアクタや失効ポインタを弾く）
+	UWorld* CurrentWorld = GetWorldSafe();
+	if (!CurrentWorld || InHoldActor->GetWorld() != CurrentWorld)
+	{
+		return;
+	}
+
+	// 外正面（局所 +Y 面）中心 ＝ 局所 (0, 未スケール半厚, 0) をコンポーネント変換で世界へ写した点。
+	// GetScaledBoxExtent は絶対値の半厚のため、負スケール（局所 +Y 反転）で反対面を誤って取る。
+	// TransformPosition ならスケールの符号込みで正しい外正面が得られる
+	const FTransform BoxTransform = BoxComp->GetComponentTransform();
+	const double UnscaledHalfThick = BoxComp->GetUnscaledBoxExtent().Y;
+	RoutePlaneBaseX = BoxTransform.TransformPosition(FVector(0.0, UnscaledHalfThick, 0.0)).X;
+	RoutePlaneSourceHold = InHoldActor;
+	bRoutePlaneHasBase = true;
+	bRoutePlaneEnabled = true;
+	LastCheck.bRan = false;
+	NotifyChanged();
+}
+
+void FLeeMapEditorTool::ClearRoutePlaneBase()
+{
+	bRoutePlaneHasBase = false;
+	RoutePlaneSourceHold = nullptr;
+	LastCheck.bRan = false;
+	NotifyChanged();
+}
+
+bool FLeeMapEditorTool::ComputeRoutePlaneBasis(LeeMapEditor::FLeeRoutePlaneBasis& OutBasis) const
+{
+	OutBasis.bValid = false;
+	if (!bPreviewActive || !Anchor.bValid)
+	{
+		return false;
+	}
+	// 抓点配置かつ機能 ON・基準設定済みのときだけ平面モード。
+	// 岩体（Rock）配置は従来の貼面フローをそのまま使う
+	if (PlacementKind != LeeMapEditor::ELeePlacementKind::Hold
+		|| !bRoutePlaneEnabled || !HasRoutePlaneBase())
+	{
+		return false;
+	}
+
+	// 基準元抓点の存続と現在編集ワールド所属を毎回検証する。
+	// 失効・他ワールドのときは路線モードを諦め従来の貼面フローへフォールバックする
+	const AActor* SourceHold = RoutePlaneSourceHold.Get();
+	const UWorld* CurrentWorld = GetWorldSafe();
+	if (SourceHold == nullptr || CurrentWorld == nullptr || SourceHold->GetWorld() != CurrentWorld)
+	{
+		return false;
+	}
+
+	const double AngleRad = FMath::DegreesToRadians(AngleDeg);
+	const double CosAngle = FMath::Cos(AngleRad);
+	const double SinAngle = FMath::Sin(AngleRad);
+
+	// 基準面は世界 YZ 平面：法線（盒体局所 +Y）は常に世界 -X、面内基底は U=+Y・V=+Z。
+	// U'×N = V' の右手系が保たれ、回転角を変えても外正面（局所 +Y）は -X に固定される。
+	// 対応する貼面フローの竖直面基底（RecomputeAxes の N・Up を含む面）と同じ向きになる
+	OutBasis.AxisN = FVector(-1.0, 0.0, 0.0);
+	OutBasis.AxisU2 = FVector(0.0, CosAngle, -SinAngle);
+	OutBasis.AxisV2 = FVector(0.0, SinAngle, CosAngle);
+
+	// 厚さは全寸 Y の半分。適用後はスケール 1＋SetBoxExtent(全寸/2) なので世界半厚と一致する。
+	// 縦軸 V の基準（世界 +Z）は竖直面（法線 ±X）の贴面結果と同じ向きになる
+	const double HalfThick = GetFocusSize().Y * 0.5;
+
+	// 目標点：検証済み面上点をそのまま使う。数値 UV オフセットは
+	// ValidatePreviewAfterParameterChange が ValidatedSurfacePoint へ投影済みであり、
+	// ドラッグ経路では ValidOffsetU/V が 0 のため、ここで ValidOffset を再加算すると二重になる
+	OutBasis.TargetPoint = ValidatedSurfacePoint;
+
+	// 基準 X ロック中は离面偏移（OffsetN）を適用しない。
+	// AxisN は世界 -X なので OffsetN は X 成分しか動かさず、直後の X 上書きで必ず無効になる。
+	// 無効と知りつつ式に載せる「偽装適用」を避け、離面調整は基準ロックを優先して無視する
+	OutBasis.Center = OutBasis.TargetPoint;
+	OutBasis.Center.X = RoutePlaneBaseX + HalfThick;
+	OutBasis.FaceCenter = OutBasis.Center + OutBasis.AxisN * HalfThick;
+	OutBasis.bValid = true;
+	return true;
+}
+// 2026.12.01 李奕勋 end
 
 void FLeeMapEditorTool::ClearAttachOverride()
 {
@@ -713,6 +878,20 @@ bool FLeeMapEditorTool::ComputePreviewTransform(FTransform& OutTransform) const
 		return false;
 	}
 
+	// 2026.12.01 李奕勋 start
+	// 路線抓握平面モード：抓点配置で機能 ON・基準設定済みのときは共通計算（ComputeRoutePlaneBasis）を使う。
+	// 外正面（局所 +Y）を世界 -X に向け基準 X に揃え、岩面選点の横 Y・高さ Z と法線回り角を保持する。
+	// プレビューと適用（ApplyHold）はこの関数を共用するため、ここだけで双方に反映される。
+	// 岩体配置・機能 OFF・基準未設定は従来の貼面フローへフォールバックする
+	LeeMapEditor::FLeeRoutePlaneBasis RouteBasis;
+	if (ComputeRoutePlaneBasis(RouteBasis))
+	{
+		const FMatrix BoxToWorld(RouteBasis.AxisU2, RouteBasis.AxisN, RouteBasis.AxisV2, RouteBasis.Center);
+		OutTransform = FTransform(BoxToWorld);
+		return true;
+	}
+	// 2026.12.01 李奕勋 end
+
 	const double AngleRad = FMath::DegreesToRadians(AngleDeg);
 	const double CosAngle = FMath::Cos(AngleRad);
 	const double SinAngle = FMath::Sin(AngleRad);
@@ -722,12 +901,33 @@ bool FLeeMapEditorTool::ComputePreviewTransform(FTransform& OutTransform) const
 	const FVector AxisV2 = Anchor.AxisU * SinAngle + Anchor.AxisV * CosAngle;
 	const FVector AxisN = Anchor.Normal;
 
-	// 盒体中心 = 検証済み面上基準点 + 法線方向 (厚さ/2 + 面外オフセット) + 検証済み接線オフセット
-	const FVector LocalSize = GetFocusSize();
-	const FVector Center = ValidatedSurfacePoint
-		+ AxisN * (LocalSize.Y * 0.5 + OffsetN)
-		+ AxisU2 * ValidOffsetU
-		+ AxisV2 * ValidOffsetV;
+	// 2026.12.01 李奕勋 start
+	// 抓点（Hold）配置：盒体中心 = 検証済み面上基準点 + 法線方向 (面外オフセット)。
+	// 数値 UV オフセットは ValidatePreviewAfterParameterChange が ValidatedSurfacePoint へ
+	// 同一コンポーネント上へ投影済みのため、ここで ValidOffsetU/V を再加算しない（二重加算防止）。
+	// 新体系では既定で盒体中心が選択した岩面に乗り（包囲盒は選区として岩面を覆う）、
+	// プレビューと適用は同一式なので両者は常に一致する
+	// 元のコードは消さない
+	//const FVector LocalSize = GetFocusSize();
+	//const FVector Center = ValidatedSurfacePoint
+	//	+ AxisN * (LocalSize.Y * 0.5 + OffsetN)
+	//	+ AxisU2 * ValidOffsetU
+	//	+ AxisV2 * ValidOffsetV;
+	FVector Center;
+	if (PlacementKind == LeeMapEditor::ELeePlacementKind::Hold)
+	{
+		Center = ValidatedSurfacePoint + AxisN * OffsetN;
+	}
+	else
+	{
+		// 岩体（Rock）配置：旧公式をそのまま維持する（中心 = 面上点 + 半厚 + 面外 + UV）
+		const FVector LocalSize = GetFocusSize();
+		Center = ValidatedSurfacePoint
+			+ AxisN * (LocalSize.Y * 0.5 + OffsetN)
+			+ AxisU2 * ValidOffsetU
+			+ AxisV2 * ValidOffsetV;
+	}
+	// 2026.12.01 李奕勋 end
 
 	// X=横接線, Y=法線, Z=縦接線 の右手系行列
 	const FMatrix BoxToWorld(AxisU2, AxisN, AxisV2, Center);
@@ -791,6 +991,20 @@ FString FLeeMapEditorTool::ApplyHold()
 
 	AActor* ExistingHold = EditTarget.Get();
 
+	// 2026.12.02 李奕勋 start
+	// 烘焙ソースはトランザクション開始前に解決・検証する。
+	// 無効ソースのまま生成・移動・脱附まで進むと、旧約定の抓点が移動したうえで
+	// 旧生成面が元位置に残り、まだ掴めてしまう。そのため一切の変更前に拒否し、
+	// プレビューを保持したままパネルへ理由を返す
+	UStaticMeshComponent* SelectedRock = ResolveBakeRock(ExistingHold);
+	if (!SelectedRock || !IsValid(SelectedRock) || SelectedRock->GetStaticMesh() == nullptr)
+	{
+		const FString RejectMessage = TEXT("已拒绝应用：无有效贴附静态网格（请先「拾取贴附岩体」或点击目标岩面后再应用）");
+		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("ApplyHold rejected: %s"), *RejectMessage);
+		return RejectMessage;
+	}
+	// 2026.12.02 李奕勋 end
+
 	FScopedTransaction Transaction(
 		TEXT("SplitClimbMapEditor"),
 		NSLOCTEXT("SplitClimbMapEditor", "ApplyHoldTransaction", "SplitClimb 抓点 应用"),
@@ -831,6 +1045,13 @@ FString FLeeMapEditorTool::ApplyHold()
 	{
 		BoxComp->Modify();
 		BoxComp->SetBoxExtent(Size * 0.5, true);
+		// 2026.12.01 李奕勋 start
+		// 新体系：盒体只做圈选与标记，攀爬查询（Climbable）改由烘焙后的真实岩面负责。
+		// 应用时把盒体对 Climbable 统一设为 Ignore（旧约定的 Block 不再保留）。
+		// 元のコードは消さない
+		//（旧コードでは SetBoxExtent のみで、応答は BP 側の既定に任せていた）
+		BoxComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+		// 2026.12.01 李奕勋 end
 	}
 
 	// 附着到命中的岩体组件（或悬空）
@@ -844,14 +1065,81 @@ FString FLeeMapEditorTool::ApplyHold()
 		HoldActor->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	}
 
+	// 2026.12.01 李奕勋 start
+	// 真实岩面の確定と烘焙：正規入口のソースはユーザーが明示拾取・貼面で
+	// 実際に選んだ静的メッシュコンポーネントのみ（ResolveBakeRock）。
+	// 無効ソース時は Bake を呼ばず変更前に拒否し、旧生成面の残留を防ぐ
+	// 元のコードは消さない
+	//FString BakeMessage;
+	//if (UStaticMeshComponent* SelectedRock = ResolveBakeRock(HoldActor))
+	//{
+	//	if (LeeClimbSurfaceBake::Bake(HoldActor, SelectedRock, BakeMessage))
+	//	{
+	//		UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("ApplyHold bake ok: %s"), *BakeMessage);
+	//	}
+	//	else
+	//	{
+	//		// 空結果・拒否は握り潰さず適用メッセージとログの両方へ出す
+	//		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("ApplyHold bake failed: %s"), *BakeMessage);
+	//	}
+	//}
+	//else
+	//{
+	//	// 無効ソースは変更前に拒否する（旧生成面の残留を防ぐ）。適用自体は成立させる
+	//	BakeMessage = TEXT("已拒绝：无有效贴附静态网格（请先「拾取贴附岩体」或点击目标岩面后再应用）");
+	//	UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("ApplyHold bake rejected: %s"), *BakeMessage);
+	//}
+	// 2026.12.02 李奕勋 start
+	// ソースはトランザクション前に検証済みの SelectedRock をそのまま再利用する（再解析しない）
+	FString BakeMessage;
+	if (LeeClimbSurfaceBake::Bake(HoldActor, SelectedRock, BakeMessage))
+	{
+		UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("ApplyHold bake ok: %s"), *BakeMessage);
+	}
+	else
+	{
+		// Bake 側がソースを拒否した場合（例：LOD0 データ欠損）は、旧生成面の衝突を
+		// 切って旧面を掴めなくする（有効な攀爬面がない状態であることを明示する）
+		if (UPrimitiveComponent* OldSurface = LeeClimbSurfaceBake::FindSurface(HoldActor))
+		{
+			OldSurface->Modify();
+			OldSurface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+				TEXT("ApplyHold bake failed: old surface collision disabled: %s / %s"),
+				*HoldActor->GetName(), *OldSurface->GetName());
+		}
+		BakeMessage = BakeMessage.IsEmpty()
+			? TEXT("烘焙失败：已关闭旧生成面碰撞，请检查贴附岩体后重新应用")
+			: FString::Printf(TEXT("%s（已关闭旧生成面碰撞，请检查贴附岩体后重新应用）"), *BakeMessage);
+		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("ApplyHold bake failed: %s"), *BakeMessage);
+	}
+	// 2026.12.02 李奕勋 end
+	// 2026.12.01 李奕勋 end
+
 	const FString ResultMessage = FString::Printf(TEXT("已%s抓点 [%s] %s  尺寸 %.0f x %.0f x %.0f"),
 		ExistingHold ? TEXT("修改") : TEXT("生成"),
 		*HoldActor->GetName(),
 		HoldTagDisplayName(HoldType),
 		Size.X, Size.Y, Size.Z);
-
+	// 2026.12.01 李奕勋 start
+	// 烘焙結果を適用メッセージへ連結する（成功・失敗の双方をパネルへ表示する）
+	FString ResultMessageWithBake = ResultMessage;
+	if (!BakeMessage.IsEmpty())
+	{
+		ResultMessageWithBake += FString::Printf(TEXT("\n攀爬面烘焙：%s"), *BakeMessage);
+	}
+	// 2026.12.02 李奕勋 start
+	// C4702 対応：先行 return で CancelPreview が到達不能になるのを解消する。
+	// 関数の出口は単一とし、CancelPreview の後に烘焙結果連結済みメッセージを返す。
+	// 元のコードは消さない
+	//return ResultMessageWithBake;
+	//return ResultMessage;
+	//CancelPreview();
+	//return ResultMessage;
 	CancelPreview();
-	return ResultMessage;
+	return ResultMessageWithBake;
+	// 2026.12.02 李奕勋 end
+	// 2026.12.01 李奕勋 end
 }
 
 FString FLeeMapEditorTool::ApplyRock()
@@ -947,7 +1235,15 @@ FString FLeeMapEditorTool::StartEditHold(AActor* InHoldActor)
 
 	Anchor.Reset();
 	Anchor.Normal = AxisN;
-	Anchor.Point = Center - AxisN * (Size.Y * 0.5);
+	// 2026.12.01 李奕勋 start
+	// 編集読み出しは盒体中心を面上基準点とする新約定に統一する。
+	// アンカー＝盒体中心で適用式に半厚を再加算しないため、旧約定（盒底貼面）で
+	// 作られた点も無編集の再適用で同一位置に戻る（冪等）。新規選面時は
+	// アンカーが岩面上の点そのものになるため、盒体中心が岩面に乗る
+	// 元のコードは消さない
+	//Anchor.Point = Center - AxisN * (Size.Y * 0.5);
+	Anchor.Point = Center;
+	// 2026.12.01 李奕勋 end
 	Anchor.Component = Cast<UPrimitiveComponent>(RootComp->GetAttachParent());
 	// 2026.11.27 李奕勋 start
 	// 既存抓点の編集読み出しは常に抓点基準：近水平面でも右手系の面内基底を使う（明示的に true）
@@ -1081,8 +1377,30 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 		return LastCheck;
 	}
 
-	// 編集中の実配置盒体の衝突設定検証：QueryOnly ＋ Climbable Block ＋ Pawn Ignore。
-	// 「自身」の判定はコンポーネントポインタの厳密比較で行い、隣接抓点を誤って自身としない
+	// 2026.12.01 李奕勋 start
+	// 新体系の衝突設定検証：盒体は QueryOnly ＋ Climbable Ignore ＋ Pawn Ignore（圈選専用）。
+	// Climbable は烘焙済みの真实岩面が担当するため、盒体自身の Block を要求しない。
+	// 「自身」の判定はコンポーネントポインタの厳密比較で行い、隣接抓点を誤って自身としない。
+	// 元のコードは消さない
+	//AActor* FocusActor = EditTarget.Get();
+	//const UBoxComponent* SelfBox = FocusActor ? Cast<UBoxComponent>(FocusActor->GetRootComponent()) : nullptr;
+	//FString ConfigLine;
+	//bool bConfigOk = true;
+	//if (SelfBox)
+	//{
+	//	const bool bQueryOnly = (SelfBox->GetCollisionEnabled() == ECollisionEnabled::QueryOnly);
+	//	const ECollisionResponse ClimbableResponse = SelfBox->GetCollisionResponseToChannel(ECC_GameTraceChannel1);
+	//	const ECollisionResponse PawnResponse = SelfBox->GetCollisionResponseToChannel(ECC_Pawn);
+	//	bConfigOk = bQueryOnly && (ClimbableResponse == ECR_Block) && (PawnResponse == ECR_Ignore);
+	//	ConfigLine = FString::Printf(TEXT("自身配置：CollisionEnabled=%s，Climbable=%s，Pawn=%s\n"),
+	//		bQueryOnly ? TEXT("QueryOnly") : TEXT("非 QueryOnly"),
+	//		CollisionResponseName(ClimbableResponse),
+	//		CollisionResponseName(PawnResponse));
+	//}
+	//else
+	//{
+	//	ConfigLine = TEXT("自身配置：抓点尚未应用，仅验证预览几何\n");
+	//}
 	AActor* FocusActor = EditTarget.Get();
 	const UBoxComponent* SelfBox = FocusActor ? Cast<UBoxComponent>(FocusActor->GetRootComponent()) : nullptr;
 	FString ConfigLine;
@@ -1092,16 +1410,27 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 		const bool bQueryOnly = (SelfBox->GetCollisionEnabled() == ECollisionEnabled::QueryOnly);
 		const ECollisionResponse ClimbableResponse = SelfBox->GetCollisionResponseToChannel(ECC_GameTraceChannel1);
 		const ECollisionResponse PawnResponse = SelfBox->GetCollisionResponseToChannel(ECC_Pawn);
-		bConfigOk = bQueryOnly && (ClimbableResponse == ECR_Block) && (PawnResponse == ECR_Ignore);
-		ConfigLine = FString::Printf(TEXT("自身配置：CollisionEnabled=%s，Climbable=%s，Pawn=%s\n"),
+		bConfigOk = bQueryOnly && (ClimbableResponse == ECR_Ignore) && (PawnResponse == ECR_Ignore);
+		ConfigLine = FString::Printf(TEXT("盒体配置：CollisionEnabled=%s，Climbable=%s（应为 Ignore），Pawn=%s\n"),
 			bQueryOnly ? TEXT("QueryOnly") : TEXT("非 QueryOnly"),
 			CollisionResponseName(ClimbableResponse),
 			CollisionResponseName(PawnResponse));
 	}
 	else
 	{
-		ConfigLine = TEXT("自身配置：抓点尚未应用，仅验证预览几何\n");
+		ConfigLine = TEXT("盒体配置：抓点尚未应用，仅验证预览几何\n");
 	}
+	// Climbable 检查的目标：LeeClimbSurfaceBake::FindSurface が返す抓点別の生成碰撞面
+	// （UProceduralMeshComponent・岩体原件ではない）。合否はこの生成面コンポーネントとの
+	// 厳密ポインタ比較で判定し、元の岩体（静的メッシュ）とは比較しない
+	UPrimitiveComponent* SurfaceComp = (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable && FocusActor)
+		? LeeClimbSurfaceBake::FindSurface(FocusActor)
+		: nullptr;
+	if (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable && !SurfaceComp)
+	{
+		ConfigLine += TEXT("生成面：未找到（该抓点尚未烘焙。请重新应用，或对当前关卡运行 splitclimb.BakeClimbSurfaces）\n");
+	}
+	// 2026.12.01 李奕勋 end
 
 	TArray<FOverlapResult> Overlaps;
 	const ECollisionChannel QueryChannel = (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable)
@@ -1109,8 +1438,60 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 		: ECC_Pawn;
 	const bool bOverlap = World->OverlapMultiByChannel(Overlaps, Center, Rotation, QueryChannel, BoxShape, QueryParams);
 
+	// 2026.12.01 李奕勋 start
+	// Climbable 查询の合否対象を盒体自身から烘焙済み真实岩面へ変更する。
+	// 元のコードは消さない
+	//int32 HitCount = 0;
+	//bool bSelfHit = false;
+	//FString HitNames;
+	//TSet<AActor*> VisitedActors;
+	//for (const FOverlapResult& Overlap : Overlaps)
+	//{
+	//	UPrimitiveComponent* OverlapComp = Overlap.Component.Get();
+	//	AActor* OverlapActor = Overlap.GetActor();
+	//	if (!OverlapComp || !OverlapActor)
+	//	{
+	//		continue;
+	//	}
+	//	++HitCount;
+	//	if (OverlapComp == SelfBox)
+	//	{
+	//		// 厳密にこの抓点自身の盒体コンポーネントのみを「自身」とする
+	//		bSelfHit = true;
+	//		LastCheck.FirstHitName = OverlapActor->GetActorLabel();
+	//	}
+	//	else if (!VisitedActors.Contains(OverlapActor) && VisitedActors.Num() < 5)
+	//	{
+	//		VisitedActors.Add(OverlapActor);
+	//		HitNames += FString::Printf(TEXT("  · %s / %s（Climbable=%s，Pawn=%s）\n"),
+	//			*OverlapActor->GetActorLabel(),
+	//			*OverlapComp->GetName(),
+	//			CollisionResponseName(OverlapComp->GetCollisionResponseToChannel(ECC_GameTraceChannel1)),
+	//			CollisionResponseName(OverlapComp->GetCollisionResponseToChannel(ECC_Pawn)));
+	//	}
+	//}
+	//
+	//LastCheck.HitCount = HitCount;
+	//LastCheck.bSelfHit = bSelfHit;
+	//
+	//if (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable)
+	//{
+	//	LastCheck.bSuccess = bSelfHit && bConfigOk;
+	//	LastCheck.Detail = FString::Printf(TEXT("Climbable 查询：%s\n命中 %d 个组件\n%s%s"),
+	//		bSelfHit ? TEXT("盒体自身阻挡 Climbable") : TEXT("盒体自身未命中，抓点不阻挡 Climbable，需检查碰撞设置"),
+	//		HitCount, *ConfigLine, *HitNames);
+	//}
+	//else
+	//{
+	//	LastCheck.bSuccess = !bSelfHit && bConfigOk;
+	//	LastCheck.Detail = FString::Printf(TEXT("Pawn 阻挡查询：%s\n命中 %d 个组件\n%s%s"),
+	//		!bSelfHit ? TEXT("盒体自身不阻挡 Pawn，符合抓点配置") : TEXT("盒体自身阻挡了 Pawn，抓点不应阻挡 Pawn"),
+	//		HitCount, *ConfigLine, *HitNames);
+	//}
+	//return LastCheck;
 	int32 HitCount = 0;
 	bool bSelfHit = false;
+	bool bSurfaceHit = false;
 	FString HitNames;
 	TSet<AActor*> VisitedActors;
 	for (const FOverlapResult& Overlap : Overlaps)
@@ -1126,6 +1507,12 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 		{
 			// 厳密にこの抓点自身の盒体コンポーネントのみを「自身」とする
 			bSelfHit = true;
+			LastCheck.FirstHitName = OverlapActor->GetActorLabel();
+		}
+		else if (SurfaceComp && OverlapComp == SurfaceComp)
+		{
+			// 厳密にこの抓点の烘焙対象岩面のみを「命中」とする（他の岩体は誤報）
+			bSurfaceHit = true;
 			LastCheck.FirstHitName = OverlapActor->GetActorLabel();
 		}
 		else if (!VisitedActors.Contains(OverlapActor) && VisitedActors.Num() < 5)
@@ -1144,9 +1531,10 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 
 	if (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable)
 	{
-		LastCheck.bSuccess = bSelfHit && bConfigOk;
+		LastCheck.bSuccess = bSurfaceHit && bConfigOk;
 		LastCheck.Detail = FString::Printf(TEXT("Climbable 查询：%s\n命中 %d 个组件\n%s%s"),
-			bSelfHit ? TEXT("盒体自身阻挡 Climbable") : TEXT("盒体自身未命中，抓点不阻挡 Climbable，需检查碰撞设置"),
+			bSurfaceHit ? TEXT("该抓点的生成碰撞面在盒内阻挡 Climbable，攀爬查询有效")
+				: TEXT("盒内未命中该抓点的生成碰撞面（未烘焙或未阻挡 Climbable），角色无法在此抓握"),
 			HitCount, *ConfigLine, *HitNames);
 	}
 	else
@@ -1157,6 +1545,7 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 			HitCount, *ConfigLine, *HitNames);
 	}
 	return LastCheck;
+	// 2026.12.01 李奕勋 end
 }
 
 const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunReverseProbe()
@@ -1192,12 +1581,87 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunReverseProbe()
 		return LastCheck;
 	}
 
+	// 2026.12.01 李奕勋 start
+	// 新体系の外側逆引き：Climbable モードの期待命中は抓点自身の盒体ではなく、
+	// 烘焙済みの真实岩面（盒体 Ignore のためレイは盒体を素通りし岩面で止まる）。
+	// Pawn モードは盒体 Ignore を確認する従来意味を維持する。
+	// 元のコードは消さない
+	//const ECollisionChannel QueryChannel = (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable)
+	//	? ECC_GameTraceChannel1
+	//	: ECC_Pawn;
+	//const FVector ProbeStart = Center + AxisOut * (HalfExtent.Y + LeeMapEditor::ReverseProbeClearance);
+	//const FVector ProbeEnd = Center - AxisOut * 1.0;
+	//const FCollisionQueryParams QueryParams = MakeTraceParams(/*bTraceComplex*/ false);
+	//
+	//FHitResult ProbeHit;
+	//const bool bHit = World->LineTraceSingleByChannel(ProbeHit, ProbeStart, ProbeEnd, QueryChannel, QueryParams);
+	//
+	//if (!bHit)
+	//{
+	//	LastCheck.bSuccess = false;
+	//	LastCheck.FirstHitName = TEXT("无命中");
+	//	LastCheck.Detail = TEXT("外侧反查：从盒体外侧发起查询未命中任何组件");
+	//	return LastCheck;
+	//}
+	//
+	//AActor* HitActor = ProbeHit.GetActor();
+	//UPrimitiveComponent* HitComp = ProbeHit.GetComponent();
+	//AActor* FocusActor = EditTarget.Get();
+	//const UBoxComponent* SelfBox = FocusActor ? Cast<UBoxComponent>(FocusActor->GetRootComponent()) : nullptr;
+	//
+	//// 厳密比較：外→内レイの最初のヒットが「この抓点自身の盒体コンポーネント」と同一であること。
+	//// 隣接抓点の盒体がヒットしても成功扱いにしない（誤報防止）
+	//const bool bSelfHit = (HitComp != nullptr) && (HitComp == SelfBox);
+	//const bool bHitOtherHold = !bSelfHit && HitActor && IsHoldActor(HitActor);
+	//
+	//LastCheck.HitCount = 1;
+	//LastCheck.bSelfHit = bSelfHit;
+	//LastCheck.FirstHitName = HitActor ? HitActor->GetActorLabel() : TEXT("无命中");
+	//LastCheck.bSuccess = bSelfHit;
+	//
+	//if (bSelfHit)
+	//{
+	//	LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为抓点自身盒体（%s / %s），通过"),
+	//		*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+	//}
+	//else if (bHitOtherHold)
+	//{
+	//	LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为旁边抓点 %s / %s，未命中目标抓点自身盒体，不能视为通过"),
+	//		*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+	//}
+	//else if (FocusActor)
+	//{
+	//	LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为 %s / %s，未命中抓点自身盒体，请检查碰撞设置"),
+	//		*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+	//}
+	//else
+	//{
+	//	LastCheck.Detail = FString::Printf(TEXT("外侧反查：抓点尚未应用，命中为 %s / %s（应用后应为抓点盒体）"),
+	//		*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+	//}
+	//return LastCheck;
+
 	const ECollisionChannel QueryChannel = (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable)
 		? ECC_GameTraceChannel1
 		: ECC_Pawn;
 	const FVector ProbeStart = Center + AxisOut * (HalfExtent.Y + LeeMapEditor::ReverseProbeClearance);
 	const FVector ProbeEnd = Center - AxisOut * 1.0;
 	const FCollisionQueryParams QueryParams = MakeTraceParams(/*bTraceComplex*/ false);
+
+	// Climbable モードの期待命中コンポーネント（烘焙済みの生成碰撞面）を事前に解決する。
+	// FindSurface の戻り値（UProceduralMeshComponent 等・岩体原件ではない）と
+	// 厳密ポインタ比較する。元の岩体とは比較しない
+	AActor* FocusActor = EditTarget.Get();
+	UPrimitiveComponent* ExpectedSurface = (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable && FocusActor)
+		? LeeClimbSurfaceBake::FindSurface(FocusActor)
+		: nullptr;
+	if (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable && !ExpectedSurface)
+	{
+		LastCheck.bSuccess = false;
+		LastCheck.FirstHitName = TEXT("无生成面");
+		LastCheck.Detail = TEXT("外侧反查：未找到该抓点的生成碰撞面（未应用或未烘焙）。请重新应用，或对当前关卡运行 splitclimb.BakeClimbSurfaces 后重试");
+		return LastCheck;
+	}
 
 	FHitResult ProbeHit;
 	const bool bHit = World->LineTraceSingleByChannel(ProbeHit, ProbeStart, ProbeEnd, QueryChannel, QueryParams);
@@ -1212,40 +1676,56 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunReverseProbe()
 
 	AActor* HitActor = ProbeHit.GetActor();
 	UPrimitiveComponent* HitComp = ProbeHit.GetComponent();
-	AActor* FocusActor = EditTarget.Get();
 	const UBoxComponent* SelfBox = FocusActor ? Cast<UBoxComponent>(FocusActor->GetRootComponent()) : nullptr;
 
-	// 厳密比較：外→内レイの最初のヒットが「この抓点自身の盒体コンポーネント」と同一であること。
-	// 隣接抓点の盒体がヒットしても成功扱いにしない（誤報防止）
+	// 厳密比較：Climbable モードでは最初のヒットが「この抓点の烘焙岩面」と同一であること。
+	// 隣接抓点や他の岩体がヒットしても成功扱いにしない（他の岩体の誤選択防止）。
+	// Pawn モードでは盒体自身への命中のみ失格とする（盒体は Ignore のため通常命中しない）
 	const bool bSelfHit = (HitComp != nullptr) && (HitComp == SelfBox);
-	const bool bHitOtherHold = !bSelfHit && HitActor && IsHoldActor(HitActor);
+	const bool bSurfaceHit = (HitComp != nullptr) && (HitComp == ExpectedSurface);
+	const bool bHitOtherHold = !bSurfaceHit && HitActor && IsHoldActor(HitActor);
 
 	LastCheck.HitCount = 1;
-	LastCheck.bSelfHit = bSelfHit;
+	LastCheck.bSelfHit = (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable) ? bSurfaceHit : bSelfHit;
 	LastCheck.FirstHitName = HitActor ? HitActor->GetActorLabel() : TEXT("无命中");
-	LastCheck.bSuccess = bSelfHit;
 
-	if (bSelfHit)
+	if (CheckMode == LeeMapEditor::ELeeCheckMode::Climbable)
 	{
-		LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为抓点自身盒体（%s / %s），通过"),
-			*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
-	}
-	else if (bHitOtherHold)
-	{
-		LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为旁边抓点 %s / %s，未命中目标抓点自身盒体，不能视为通过"),
-			*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
-	}
-	else if (FocusActor)
-	{
-		LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为 %s / %s，未命中抓点自身盒体，请检查碰撞设置"),
-			*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+		LastCheck.bSuccess = bSurfaceHit;
+		if (bSurfaceHit)
+		{
+			LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为该抓点的生成碰撞面（%s / %s），通过"),
+				*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+		}
+		else if (bHitOtherHold)
+		{
+			LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为旁边抓点 %s / %s，未命中目标抓点的岩面，不能视为通过"),
+				*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+		}
+		else
+		{
+			LastCheck.Detail = FString::Printf(TEXT("外侧反查：首个命中为 %s / %s，不是该抓点的生成碰撞面（%s），请重新应用或重烘焙"),
+				*LastCheck.FirstHitName,
+				HitComp ? *HitComp->GetName() : TEXT("?"),
+				ExpectedSurface->GetOwner() ? *ExpectedSurface->GetOwner()->GetActorLabel() : TEXT("?"));
+		}
 	}
 	else
 	{
-		LastCheck.Detail = FString::Printf(TEXT("外侧反查：抓点尚未应用，命中为 %s / %s（应用后应为抓点盒体）"),
-			*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+		LastCheck.bSuccess = !bSelfHit;
+		if (!bSelfHit)
+		{
+			LastCheck.Detail = FString::Printf(TEXT("外侧反查（Pawn）：首个命中为 %s / %s，抓点盒体未阻挡 Pawn，符合盒体 Ignore 约定"),
+				*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+		}
+		else
+		{
+			LastCheck.Detail = FString::Printf(TEXT("外侧反查（Pawn）：首个命中为抓点自身盒体 %s / %s，抓点不应阻挡 Pawn"),
+				*LastCheck.FirstHitName, HitComp ? *HitComp->GetName() : TEXT("?"));
+		}
 	}
 	return LastCheck;
+	// 2026.12.01 李奕勋 end
 }
 
 TArray<AActor*> FLeeMapEditorTool::CollectHoldActors()
@@ -1349,6 +1829,9 @@ FString FLeeMapEditorTool::BuildStatusText()
 			case LeeMapEditor::ELeePickMode::Rock: PickHint = TEXT("请点击视口中的岩体表面"); break;
 			case LeeMapEditor::ELeePickMode::Hold: PickHint = TEXT("请点击视口中的抓点"); break;
 			case LeeMapEditor::ELeePickMode::Reference: PickHint = TEXT("请点击视口中的参照抓点"); break;
+			// 2026.12.01 李奕勋 start
+			case LeeMapEditor::ELeePickMode::RouteBase: PickHint = TEXT("请点击视口中的基准抓点"); break;
+			// 2026.12.01 李奕勋 end
 			default: break;
 		}
 		StatusText += FString::Printf(TEXT("拾取模式：%s\n"), PickHint);
@@ -1421,10 +1904,103 @@ bool FLeeMapEditorTool::HoldPickTrace(UWorld* InWorld, const FVector& InStart, c
 	{
 		return false;
 	}
+	// 2026.12.01 李奕勋 start
+	// 編集器専用の旧拾取経路。新体系では抓点盒体が Climbable を Ignore するため
+	// この経路は盒体へ命中しなくなっており、拾取は PickHoldActorByRay（幾何交差）へ統一済み。
+	// ゲーム側（HandComponent 等）の Climbable クエリが生成面以外で盒体を
+	// 再び命中させることがないよう、本関数をプレイ経路へ再接続しないこと
+	// 元のコードは消さない
 	// 抓点拾取は Climbable チャンネル（ECC_GameTraceChannel1）で行う（抓点の盒体が Block するチャンネル）
+	// 2026.12.01 李奕勋 end
 	FCollisionQueryParams Params = MakeTraceParams(/*bTraceComplex*/ false);
 	return InWorld->LineTraceSingleByChannel(OutHit, InStart, InStart + InDir * LEE_TRACE_RANGE, ECC_GameTraceChannel1, Params);
 }
+
+// 2026.12.01 李奕勋 start
+bool FLeeMapEditorTool::PickHoldActorByRay(UWorld* InWorld, const FVector& InStart, const FVector& InDir, AActor*& OutActor, double& OutDist)
+{
+	OutActor = nullptr;
+	if (!InWorld)
+	{
+		return false;
+	}
+
+	// 盒体が Climbable を Block しない新体系でも拾取できるよう、
+	// 物理クエリを使わずレイと抓点盒体（OBB）の slab テストで最近接を求める。
+	// 対象は IsHoldActor（BP_ClimbHold 生成クラス＋ルート盒体）に限定し、
+	// 隣接岩体や装飾岩を誤って拾わない
+	double BestDist = TNumericLimits<double>::Max();
+	for (AActor* HoldActor : CollectHoldActors())
+	{
+		const UBoxComponent* BoxComp = Cast<UBoxComponent>(HoldActor ? HoldActor->GetRootComponent() : nullptr);
+		if (!BoxComp || !HoldActor->GetWorld() || HoldActor->GetWorld() != InWorld)
+		{
+			continue;
+		}
+
+		// レイを盒体ローカル空間へ変換する（スケール込みの位置変換・スケール除去の方向変換）
+		const FTransform BoxTransform = BoxComp->GetComponentTransform();
+		const FTransform BoxInverse = BoxTransform.Inverse();
+		const FVector LocalStart = BoxInverse.TransformPosition(InStart);
+		const FVector LocalEnd = BoxInverse.TransformPosition(InStart + InDir * LEE_TRACE_RANGE);
+		const FVector LocalDelta = LocalEnd - LocalStart;
+
+		// 各軸の slab と [0, 1] 区間の重なりから入射 t を求める
+		const FVector BoxHalf = BoxComp->GetUnscaledBoxExtent();
+		double EnterT = 0.0;
+		double ExitT = 1.0;
+		bool bIntersects = true;
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const double DirComp = LocalDelta[Axis];
+			const double StartComp = LocalStart[Axis];
+			const double HalfComp = BoxHalf[Axis];
+			if (FMath::IsNearlyZero(DirComp))
+			{
+				if (FMath::Abs(StartComp) > HalfComp)
+				{
+					bIntersects = false;
+					break;
+				}
+				continue;
+			}
+			double T0 = (-HalfComp - StartComp) / DirComp;
+			double T1 = (HalfComp - StartComp) / DirComp;
+			if (T0 > T1)
+			{
+				Swap(T0, T1);
+			}
+			EnterT = FMath::Max(EnterT, T0);
+			ExitT = FMath::Min(ExitT, T1);
+			if (EnterT > ExitT)
+			{
+				bIntersects = false;
+				break;
+			}
+		}
+
+		if (!bIntersects)
+		{
+			continue;
+		}
+
+		// 起点が盒体内部のときは EnterT = 0（距離 0）として扱う
+		const double HitDist = EnterT * LEE_TRACE_RANGE;
+		if (HitDist < BestDist)
+		{
+			BestDist = HitDist;
+			OutActor = HoldActor;
+		}
+	}
+
+	if (!OutActor)
+	{
+		return false;
+	}
+	OutDist = BestDist;
+	return true;
+}
+// 2026.12.01 李奕勋 end
 
 bool FLeeMapEditorTool::TraceFromScreen(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InX, int32 InY, bool bPickHolds, FHitResult& OutHit)
 {
@@ -1454,9 +2030,33 @@ bool FLeeMapEditorTool::TraceFromScreen(FEditorViewportClient* InViewportClient,
 	{
 		RayStart -= LEE_ORTHO_BACKOFF * RayDirection;
 	}
-	return bPickHolds
-		? HoldPickTrace(World, RayStart, RayDirection, OutHit)
-		: SurfaceTrace(World, RayStart, RayDirection, OutHit);
+	// 2026.12.01 李奕勋 start
+	// 盒体 Ignore 化後は Climbable チャンネルで抓点盒体を拾えないため、幾何交差による拾取へ切り替える。
+	// 元のコードは消さない
+	//return bPickHolds
+	//	? HoldPickTrace(World, RayStart, RayDirection, OutHit)
+	//	: SurfaceTrace(World, RayStart, RayDirection, OutHit);
+	AActor* PickedHold = nullptr;
+	double PickedDist = TNumericLimits<double>::Max();
+	if (bPickHolds && PickHoldActorByRay(World, RayStart, RayDirection, PickedHold, PickedDist))
+	{
+		// 2026.12.02 李奕勋 start
+		// UE 5.9 では FHitResult::Actor メンバーが廃止されており、
+		// HitObjectHandle（FActorInstanceHandle）経由で拾取アクタを渡す。
+		// GetActor() はハンドルから解決されるため、呼び出し側の
+		// PickHit.GetActor() ＋ IsHoldActor() フィルタの挙動は従来どおり。
+		// 元のコードは消さない
+		//OutHit.Actor = PickedHold;
+		OutHit.HitObjectHandle = FActorInstanceHandle(PickedHold);
+		// 2026.12.02 李奕勋 end
+		OutHit.Component = PickedHold ? Cast<UPrimitiveComponent>(PickedHold->GetRootComponent()) : nullptr;
+		OutHit.Distance = static_cast<float>(PickedDist);
+		OutHit.TraceStart = RayStart;
+		OutHit.ImpactPoint = RayStart + RayDirection * PickedDist;
+		return true;
+	}
+	return bPickHolds ? false : SurfaceTrace(World, RayStart, RayDirection, OutHit);
+	// 2026.12.01 李奕勋 end
 }
 
 void FLeeMapEditorTool::BeginPreviewFromHit(const FHitResult& InHit)
@@ -1498,6 +2098,20 @@ bool FLeeMapEditorTool::IsHoldActor(AActor* InActor)
 	// 2) 盒体コンポーネントを持つこと（TriggerBox 由来の実配置盒体）。
 	return Cast<UBoxComponent>(InActor->GetRootComponent()) != nullptr;
 }
+
+// 2026.12.01 李奕勋 start
+UStaticMeshComponent* FLeeMapEditorTool::ResolveBakeRock(AActor* InHoldActor) const
+{
+	// 正規入口の烘焙ソースはユーザーが明示拾取（AttachOverride）・貼面ヒット
+	// （Anchor.Component）で実際に選んだ静的メッシュコンポーネントに限る。
+	// FindSurface の生成面（UProceduralMeshComponent）は岩体原件ではないため
+	// ここでは一切使わない。解決できない（無効ソース）場合は呼び出し側が
+	// 変更前に拒否し、旧面の残留を防ぐ
+	// （InHoldActor は呼び出し互換のため受け取るが、ソース解決には使わない）
+	return Cast<UStaticMeshComponent>(
+		AttachOverride.IsValid() ? AttachOverride.Get() : Anchor.Component.Get());
+}
+// 2026.12.01 李奕勋 end
 
 void FLeeMapEditorTool::RefreshMeasurements()
 {
