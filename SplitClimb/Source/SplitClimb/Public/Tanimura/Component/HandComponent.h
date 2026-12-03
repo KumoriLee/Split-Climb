@@ -77,6 +77,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Hand")
 	bool TryGrab(const FVector& TraceDirection, float ReachDistance, float SurfaceOffset, ECollisionChannel TraceChannel);
 
+	// 2026.12.03 Lee start
+	/** @brief 掌の固定先が肩から届く範囲にある場合だけ掴む。 */
+	bool TryGrabWithinReach(const FVector& TraceDirection, float ReachDistance, float SurfaceOffset, ECollisionChannel TraceChannel,
+		const FVector& ShoulderLocation, double MaxArmDistance);
+	// 2026.12.03 Lee end
+
 	// 掴みを解除する
 	UFUNCTION(BlueprintCallable, Category = "Hand")
 	void ReleaseGrab();
@@ -94,6 +100,12 @@ public:
 	FVector GetGrabNormal() const;
 
 private:
+	// 2026.12.03 Lee start
+	/** @brief 探索先を検証してから掌の状態と位置を更新する。 */
+	bool TryGrabInternal(const FVector& TraceDirection, float ReachDistance, float SurfaceOffset, ECollisionChannel TraceChannel,
+		const FVector* ShoulderLocation, double MaxArmDistance);
+	// 2026.12.03 Lee end
+
 	// 掌を肩からの可動半径へ収める
 	void ClampToMoveRadius(const FVector& ShoulderWorldLocation, float MaxRadius);
 };
