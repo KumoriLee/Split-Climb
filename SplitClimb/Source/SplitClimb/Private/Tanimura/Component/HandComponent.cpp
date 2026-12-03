@@ -120,7 +120,16 @@ bool UHandComponent::TryGrab(const FVector& TraceDirection, float ReachDistance,
 
 	FCollisionQueryParams Params(FName(TEXT("HandGrabTrace")), false, GetOwner());
 	FHitResult Hit;
-	const bool bHit = World->LineTraceSingleByChannel(Hit, Start, End, TraceChannel, Params);
+	// 2026.12.03 Lee start
+	/** @brief 掌が岩面を通り過ぎても、探索軸に沿って体側から最初の面を探す。 */
+	FVector TraceStart = Start;
+	if (const USceneComponent* Parent = GetAttachParent()) {
+		const double PalmDepth = FVector::DotProduct(Start - Parent->GetComponentLocation(), Direction);
+		TraceStart -= Direction * FMath::Max(PalmDepth, 0.0);
+	}
+	const bool bHit = World->LineTraceSingleByChannel(Hit, TraceStart, End, TraceChannel, Params);
+	// 2026.12.03 Lee end
+	// const bool bHit = World->LineTraceSingleByChannel(Hit, Start, End, TraceChannel, Params);
 
 	// 掴める面が無い、または面の中から始まる場合は掴まない
 	if (!bHit || Hit.bStartPenetrating) {

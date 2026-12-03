@@ -311,6 +311,13 @@ void AClimbCharacter::HandleGrabCompleted(UHandComponent* Hand)
 	// 掴んでいた場合は掴みを解除する
 	if (Hand->IsGrabbing()) {
 		Hand->ReleaseGrab();
+		// 2026.12.03 Lee start
+		/** @brief 掴みを離した掌は上下左右の位置を保ち、前後位置だけを初期値に戻す。 */
+		const FVector& InitialLocation = Hand == LeftHand.Get() ? LeftHandInitialLocation : RightHandInitialLocation;
+		FVector RelativeLocation = Hand->GetRelativeLocation();
+		RelativeLocation.X = InitialLocation.X;
+		Hand->SetRelativeLocation(RelativeLocation);
+		// 2026.12.03 Lee end
 		UpdateMovementMode();
 	}
 
