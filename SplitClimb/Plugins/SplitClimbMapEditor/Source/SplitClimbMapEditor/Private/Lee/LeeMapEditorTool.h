@@ -18,6 +18,11 @@ class UStaticMesh;
 // 2026.12.01 李奕勋 start
 class UStaticMeshComponent;
 // 2026.12.01 李奕勋 end
+// 2026.12.05 李奕勋 start
+// 抓握平面（固定 X 平面）の読み取りと、原生ツールによる変換変更の受信に使う
+class UProceduralMeshComponent;
+struct FPropertyChangedEvent;
+// 2026.12.05 李奕勋 end
 struct FViewportClick;
 struct FLeeRockAssetEntry;
 
@@ -240,35 +245,74 @@ public:
 	// ---------------------------------------------------------------
 	// 路線抓握平面（第一版・既定 OFF）
 	// ---------------------------------------------------------------
+	// 2026.12.05 李奕勋 start
+	// 「基準を設定して盒体の外正面を揃える」路線抓握平面は廃止した。
+	// レベル内の全抓点は同じ世界 X の抓握平面（固定 X 平面）を共有し、平面 X は抓点に保存済みの値から
+	// 自動で決まる。ツールが持つのは表示スイッチだけ（適用・烘焙・衝突には使わない）。元のコードは消さない
+	///** @brief 路線抓握平面機能の ON/OFF を設定する（既定 OFF）。 */
+	//void SetRoutePlaneEnabled(bool bInEnabled);
+	//
+	///** @brief 路線抓握平面機能が ON か。 */
+	//bool IsRoutePlaneEnabled() const { return bRoutePlaneEnabled; }
+	//
+	///** @brief 基準が設定済みか（基準元抓点が有効な場合のみ true）。 */
+	//bool HasRoutePlaneBase() const { return bRoutePlaneHasBase && RoutePlaneSourceHold.IsValid(); }
+	//
+	///** @brief 既存抓点の外正面（局所 +Y 面）中心の世界 X を基準として設定し、機能を ON にする。 */
+	//void SetRoutePlaneBaseFromHold(AActor* InHoldActor);
+	//
+	///** @brief 基準を解除する（機能の ON/OFF は保持。切図・PIE でも呼ばれる）。 */
+	//void ClearRoutePlaneBase();
+	//
+	///** @brief 基準面の世界 X（cm・未設定時は 0）。 */
+	//double GetRoutePlaneBaseX() const { return RoutePlaneBaseX; }
+	//
+	///** @brief 基準元抓点（未設定・失効時は nullptr）。 */
+	//AActor* GetRoutePlaneSourceHold() const { return RoutePlaneSourceHold.Get(); }
+	//
+	///** @brief 路線抓握平面モードの共通計算。プレビュー・適用・描画・状態表示がこれを共用する。 */
+	//bool ComputeRoutePlaneBasis(LeeMapEditor::FLeeRoutePlaneBasis& OutBasis) const;
 
-	/** @brief 路線抓握平面機能の ON/OFF を設定する（既定 OFF）。 */
-	void SetRoutePlaneEnabled(bool bInEnabled);
+	// ---------------------------------------------------------------
+	// 抓握平面（レベル共通の固定 X 平面）
+	// ---------------------------------------------------------------
 
-	/** @brief 路線抓握平面機能が ON か。 */
-	bool IsRoutePlaneEnabled() const { return bRoutePlaneEnabled; }
+	/** @brief ビューポートの抓握平面グリッドと投影ラインの表示 ON/OFF を設定する（既定 ON・表示専用）。 */
+	void SetGripPlaneVisible(bool bInVisible);
 
-	/** @brief 基準が設定済みか（基準元抓点が有効な場合のみ true）。 */
-	bool HasRoutePlaneBase() const { return bRoutePlaneHasBase && RoutePlaneSourceHold.IsValid(); }
+	/** @brief 抓握平面のプレビューを表示するか（既定 ON）。 */
+	bool IsGripPlaneVisible() const { return bGripPlaneVisible; }
 
-	/** @brief 既存抓点の外正面（局所 +Y 面）中心の世界 X を基準として設定し、機能を ON にする。 */
-	void SetRoutePlaneBaseFromHold(AActor* InHoldActor);
-
-	/** @brief 基準を解除する（機能の ON/OFF は保持。切図・PIE でも呼ばれる）。 */
-	void ClearRoutePlaneBase();
-
-	/** @brief 基準面の世界 X（cm・未設定時は 0）。 */
-	double GetRoutePlaneBaseX() const { return RoutePlaneBaseX; }
-
-	/** @brief 基準元抓点（未設定・失効時は nullptr）。 */
-	AActor* GetRoutePlaneSourceHold() const { return RoutePlaneSourceHold.Get(); }
+	/** @brief 編集モードを切り替えず、保存された抓握平面をビューポートに描く。 */
+	void RenderRoutePlanePreview(FPrimitiveDrawInterface* PDI);
 
 	/**
-	 * @brief 路線抓握平面モードの共通計算。プレビュー・適用・描画・状態表示がこれを共用する。
-	 *        目標点の横（世界 Y）と高さ（世界 Z）を保持し、外正面を世界 -X へ向けて基準 X に揃える。
-	 * @param OutBasis 計算結果（中心・目標点・外面中心・回転後の軸）。
-	 * @return 抓点配置かつ機能 ON・基準設定済み・プレビュー有効の場合 true。
+	 * @brief 現在の編集ワールドの抓握平面の世界 X を、抓点に保存済みの値から解決する。
+	 *        移行前のレベル（平面 X が未決定）では false を返す。レベルは変更しない。
+	 * @param OutPlaneX 解決した平面 X（cm）。
+	 * @param OutSource 由来の説明文（パネル表示用）。
+	 * @return 平面 X が保存済みの抓点が 1 つでもあれば true。
 	 */
-	bool ComputeRoutePlaneBasis(LeeMapEditor::FLeeRoutePlaneBasis& OutBasis) const;
+	bool ResolveGripPlane(double& OutPlaneX, FString& OutSource) const;
+
+	/**
+	 * @brief 現在の編集ワールドの全抓点が抓握平面（固定 X）を持つようにする（自動移行・冪等）。
+	 *        レベルを開いたとき・ツールに入ったとき・PIE の前・適用の前に呼ぶ。
+	 *        変更が不要な抓点には触れない。変更が必要な抓点が 1 件でもあるときだけ
+	 *        単一のトランザクションで書き換えるため、済みのレベルを繰り返し開いてもパッケージが汚れない。
+	 *        レベルの自動保存は行わない。Render・描画スイッチ・ゲームワールドからは呼ばないこと。
+	 * @return パネル・ログ表示用の結果説明文。
+	 */
+	FString EnsureLevelGripPlane();
+
+	/**
+	 * @brief 現在の編集ワールドの全抓点を抓握平面へ再烘焙する（明示的な一括コマンド用）。
+	 *        貼附先岩体を再クリップし、平面 X は保存済みの値を使い、無ければ自動基準で決める。
+	 *        単一のトランザクションで行い、レベルの自動保存はしない。
+	 * @return ログ表示用の結果説明文。
+	 */
+	FString RebakeLevelGripPlane();
+	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
 
 	// ---------------------------------------------------------------
@@ -360,6 +404,43 @@ private:
 	UStaticMeshComponent* ResolveBakeRock(AActor* InHoldActor) const;
 	// 2026.12.01 李奕勋 end
 
+	// 2026.12.04 李奕勋 start
+	// ---------------------------------------------------------------
+	// 路線抓握平面エディタプレビュー（青グリッド＋外枠＋烘焙面投影ライン）
+	// ---------------------------------------------------------------
+
+	/** @brief 投影ライン描画用の三角形 1 枚分（抓握平面に保存済みの 3 頂点・ワールド cm）。 */
+	struct FLeeRoutePlaneProjTriangle
+	{
+		// 2026.12.05 李奕勋 start
+		// 表示段階で X を基準値へ上書きしない。烘焙済み平面の実頂点（保存された X を持つ）をそのまま入れる。
+		// 元のコードは消さない
+		//FVector Vertices[3]; //!< 投影後の 3 頂点（X 成分はすべて基準面 X）
+		FVector Vertices[3]; //!< 烘焙済み抓握平面の 3 頂点（X は保存された実値）
+		// 2026.12.05 李奕勋 end
+	};
+
+	/**
+	 * @brief 現在レベルの抓点から、烘焙済み抓握平面の実頂点による YZ 範囲とライン用三角形を 1 週で収集する。
+	 *        レベル走査は CollectHoldActors の 1 回のみで、以降はその配列を再利用する。
+	 *        対象は「平面が存在・登録済み・クエリ有効・Climbable を Block」の抓点のみとし、
+	 *        読み取った実頂点をそのまま使う（X の上書きはしない）。固定予算内で収集する（超過分は打ち切り）。
+	 * @param OutMinYz グリッド範囲の最小 (Y, Z)（余白・最小寸法適用後、cm）。
+	 * @param OutMaxYz グリッド範囲の最大 (Y, Z)（余白・最小寸法適用後、cm）。
+	 * @param OutTriangles 収集した三角形（予算打ち切りあり）。
+	 * @return 有効な平面頂点が 1 つでもあり範囲が確定した場合 true。
+	 */
+	bool CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVector2D& OutMaxYz, TArray<FLeeRoutePlaneProjTriangle>& OutTriangles);
+
+	/**
+	 * @brief 収集済みデータから平面 X 上の青グリッド・外枠・烘焙面のラインを描く。
+	 *        グリッドと外枠はレベルの平面 X へ、烘焙面のラインは読み取った実頂点へ描く。
+	 *        すべて SDPG_Foreground で描き、岩壁越しにも見えるようにする。
+	 *        いずれの描画もヒットプロキシを設定しないため、入力拾取の対象にならない。
+	 */
+	void DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const double InPlaneX, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const;
+	// 2026.12.04 李奕勋 end
+
 	/** @brief スクリーン座標からワールドレイを生成して面トレースする。 */
 	bool TraceFromScreen(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InX, int32 InY, bool bPickHolds, FHitResult& OutHit);
 
@@ -402,6 +483,50 @@ private:
 	/** @brief PIE 終了前イベントハンドラ。 */
 	void HandlePrePIEEnded(bool bInIsSimulating);
 
+	// 2026.12.05 李奕勋 start
+	/** @brief レベルを開いた直後のイベントハンドラ。抓握平面へ自動移行する（済みなら何もしない）。 */
+	void HandleMapOpened(const FString& InFilename, bool bInAsTemplate);
+
+	/**
+	 * @brief オブジェクトの変換プロパティ変更イベントハンドラ。
+	 *        原生ツール（ギズモ・詳細パネル）で抓点や岩体を動かしたとき、
+	 *        絶対変換の抓握平面が旧位置へ残らないよう、影響する抓点を再烘焙する。
+	 *        移動のトランザクション内で呼ばれるため、再烘焙は移動と同じ undo に含まれる。
+	 */
+	void HandleObjectPropertyChanged(UObject* InObject, FPropertyChangedEvent& InEvent);
+
+	/**
+	 * @brief EnsureLevelGripPlane の本体。再入防止ガードは呼び出し側が持つ。
+	 *        変更が必要な抓点があるときだけトランザクションを開いて書き換える。
+	 * @param OutSummary パネル・ログ表示用の結果説明文。
+	 * @return レベルに変更を加えたか。
+	 */
+	bool EnsureLevelGripPlaneCore(FString& OutSummary);
+
+	/**
+	 * @brief 検査対象抓点の抓握平面から、±X 方向のクエリに使う代表点を集める。
+	 *        平面の三角形から等間隔に最大 9 個の質心を取り、先頭に盒体中心へ最も近いものを置く。
+	 * @param OutPlane 平面コンポーネント（未烘焙・無効なら nullptr）。
+	 * @param OutSamplePoints 代表点（ワールド）。
+	 * @return 有効な代表点が 1 つでもあれば true。
+	 */
+	bool CollectGripPlaneSamplePoints(UProceduralMeshComponent*& OutPlane, TArray<FVector>& OutSamplePoints) const;
+
+	/**
+	 * @brief Climbable モードの検査（盒内オーバーラップの代わり）。
+	 *        平面の各代表点から X の両側へレイを飛ばし、最初の命中が同じ X の抓握平面か調べる。
+	 * @param InConfigLine 盒体の衝突設定の表示行（従来の検査結果に併記する）。
+	 * @param bInConfigOk 盒体の衝突設定が規約（Query Only・Climbable Ignore・Pawn Ignore）に合うか。
+	 */
+	void RunGripPlaneCheck(const FString& InConfigLine, bool bInConfigOk);
+
+	/**
+	 * @brief Climbable モードの外側逆引き（盒法線の代わり）。
+	 *        平面の代表点から、プレイヤー側（-X）とその反対側（+X）の両方へレイを飛ばす。
+	 */
+	void RunGripPlaneReverseProbe();
+	// 2026.12.05 李奕勋 end
+
 	/** @brief 状態変化を通知する。 */
 	void NotifyChanged();
 
@@ -443,10 +568,16 @@ private:
 	FTransform EditTargetOriginalTransform = FTransform::Identity; //!< 編集対象の元姿勢
 
 	// 2026.12.01 李奕勋 start
-	bool bRoutePlaneEnabled = false;                       //!< 路線抓握平面機能（既定 OFF）
-	bool bRoutePlaneHasBase = false;                       //!< 基準設定済みフラグ
-	double RoutePlaneBaseX = 0.0;                          //!< 基準面の世界 X（cm）
-	TWeakObjectPtr<AActor> RoutePlaneSourceHold;           //!< 基準元抓点（切図・PIE で解除）
+	// 2026.12.05 李奕勋 start
+	// 基準設定（基準元抓点・基準 X）は廃止。平面 X はレベル内の抓点に保存済みの値から毎回解決する。
+	// 元のコードは消さない
+	//bool bRoutePlaneEnabled = false;                       //!< 路線抓握平面機能（既定 OFF）
+	//bool bRoutePlaneHasBase = false;                       //!< 基準設定済みフラグ
+	//double RoutePlaneBaseX = 0.0;                          //!< 基準面の世界 X（cm）
+	//TWeakObjectPtr<AActor> RoutePlaneSourceHold;           //!< 基準元抓点（切図・PIE で解除）
+	bool bGripPlaneVisible = true;                         //!< 抓握平面プレビューの表示（既定 ON・表示専用）
+	bool bGripPlaneUpdating = false;                       //!< 自動移行・再烘焙中の再入防止
+	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
 
 	// 測量
@@ -469,4 +600,8 @@ private:
 	FDelegateHandle MapChangeHandle;                       //!< 切図イベント
 	FDelegateHandle PreBeginPIEHandle;                     //!< PIE 開始前イベント
 	FDelegateHandle PrePIEEndedHandle;                     //!< PIE 終了前イベント
+	// 2026.12.05 李奕勋 start
+	FDelegateHandle MapOpenedHandle;                       //!< レベルを開いたイベント
+	FDelegateHandle ObjectPropertyChangedHandle;           //!< オブジェクトのプロパティ変更イベント
+	// 2026.12.05 李奕勋 end
 };

@@ -84,6 +84,12 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 {
 	Tool = InTool;
 
+	// 2026.12.05 李奕勋 start
+	// パネルを開いた時点で、レベルの抓点がみんな抓握平面（固定 X）を持つようにする（済みなら何もしない・自動保存なし）。
+	// まだ状態通知を購読していないため、ここからの通知はパネルに届かない（Construct の末尾で初回更新する）
+	Tool->EnsureLevelGripPlane();
+	// 2026.12.05 李奕勋 end
+
 	// コンボボックス用のオプションを作成する
 	for (const FLeeRockAssetEntry& Entry : FLeeMapEditorTool::GetRockEntries())
 	{
@@ -435,15 +441,23 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 			SNew(STextBlock)
 			.ColorAndOpacity(FSlateColor(FLinearColor(0.6f, 0.6f, 0.6f)))
 			.AutoWrapText(true)
-			.Text(NSLOCTEXT("SplitClimbMapEditor", "CheckHintNewConvention", "新约定：抓点盒对 Climbable 为 Ignore（只做圈选与标记），攀爬查询由应用时烘焙的真实岩面负责。已有旧关卡请在编辑器控制台运行 splitclimb.BakeClimbSurfaces 迁移（不自动保存）"))
+			// 2026.12.01 李奕勋 start
+			// 2026.12.05 李奕勋 start
+			// 抓握平面（固定 X 平面）の約定へ説明を更新。元のコードは消さない
+			//.Text(NSLOCTEXT("SplitClimbMapEditor", "CheckHintNewConvention", "新约定：抓点盒对 Climbable 为 Ignore（只做圈选与标记），攀爬查询由应用时烘焙的真实岩面负责。已有旧关卡请在编辑器控制台运行 splitclimb.BakeClimbSurfaces 迁移（不自动保存）"))
+			.Text(NSLOCTEXT("SplitClimbMapEditor", "CheckHintGripPlane", "约定：同一关卡的全部抓点共用一个世界 X 固定的抓握平面（外法线朝 -X）。抓点盒只做圈选（对 Climbable 为 Ignore）并跟随岩面选区，可抓区域是选区内岩面在该平面上的投影。打开关卡、进入 PIE 前和编辑应用时会自动迁移（不自动保存）；splitclimb.BakeClimbSurfaces 按贴附岩体重烘焙全部抓点"))
+			// 2026.12.05 李奕勋 end
+			// 2026.12.01 李奕勋 end
 		]
-		// 2026.12.01 李奕勋 end
 
 		// 2026.12.01 李奕勋 start
-		// 路線抓握平面：基準面への外正面スナップ（第一版・既定 OFF／基準未設定時は従来フロー）
+		// 2026.12.05 李奕勋 start
+		// 抓握平面（レベル共通の固定 X 平面）。「设基准」「清除基准」は廃止し、表示スイッチ（既定 ON）だけにした。
+		// スイッチはビューポートのグリッドとラインの表示にのみ使う（適用・烘焙・衝突には使わない）。
+		// 元のコードは消さない（旧：路線抓握平面：基準面への外正面スナップ（第一版・既定 OFF／基準未設定時は従来フロー））
 		+ SScrollBox::Slot().Padding(6.0f, 8.0f, 6.0f, 2.0f)
 		[
-			MakeSectionHeader(NSLOCTEXT("SplitClimbMapEditor", "SectionRoutePlane", "路线抓握平面"))
+			MakeSectionHeader(NSLOCTEXT("SplitClimbMapEditor", "SectionRoutePlane", "抓握平面"))
 		]
 		+ SScrollBox::Slot().Padding(6.0f, 0.0f)
 		[
@@ -451,33 +465,42 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 2.0f, 12.0f, 2.0f)
 			[
 				SAssignNew(RoutePlaneCheckBox, SCheckBox)
-				.OnCheckStateChanged(this, &SLeeMapEditorPanel::HandleRoutePlaneEnabledToggled)
+				.OnCheckStateChanged(this, &SLeeMapEditorPanel::HandleGripPlaneVisibleToggled)
 				[
-					SNew(STextBlock).Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneEnable", "启用"))
+					SNew(STextBlock).Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneEnable", "显示抓握平面"))
 				]
 			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 2.0f)
-			[
-				SNew(SButton)
-				.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneClearBase", "清除基准"))
-				.ToolTipText(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneClearBaseTip", "解除基准面。功能的启用状态保留"))
-				.OnClicked(this, &SLeeMapEditorPanel::HandleClearRoutePlaneBase)
-			]
+			// 「清除基准」ボタンは廃止。元のコードは消さない
+			//+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 2.0f)
+			//[
+			//	SNew(SButton)
+			//	.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneClearBase", "清除基准"))
+			//	.ToolTipText(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneClearBaseTip", "解除基准面。功能的启用状态保留"))
+			//	.OnClicked(this, &SLeeMapEditorPanel::HandleClearRoutePlaneBase)
+			//]
 		]
 		+ SScrollBox::Slot().Padding(6.0f, 0.0f)
 		[
 			SAssignNew(RoutePlaneText, STextBlock)
 			.AutoWrapText(true)
-			.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneNoBase", "基准：未设置"))
+			.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneNoBase", "抓握平面：尚未确定"))
 		]
 		+ SScrollBox::Slot().Padding(6.0f, 0.0f)
 		[
 			SNew(STextBlock)
 			.ColorAndOpacity(FSlateColor(FLinearColor(0.6f, 0.6f, 0.6f)))
 			.AutoWrapText(true)
-			.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneHint", "在下方抓点列表点「设基准」，以该抓点外正面的世界 X 为基准面。启用且设基准后，抓点预览的外正面朝世界 -X 并贴齐基准面（保持岩面选点的横向与高度），视口显示 ΔX 偏差；关闭或未设基准时沿用原贴面流程"))
+			// 2026.12.01 李奕勋 start
+			// 2026.12.04 李奕勋 start
+			// 2026.12.05 李奕勋 start
+			// 基準設定は廃止したので、固定 X 平面の説明へ更新。元のコードは消さない
+			//.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneHint", "在下方抓点列表点「设基准」，以该抓点外正面的世界 X 为基准面。启用且设基准后，抓点预览的外正面朝世界 -X 并贴齐基准面（保持岩面选点的横向与高度），视口显示 ΔX 偏差；基准面 X 处同时显示青色参考网格（范围随当前关卡抓点自适应）和已烘焙抓点面的投影亮线，两者仅为编辑参考，不影响选点与放置结果；关闭或未设基准时网格与投影线一并隐藏，沿用原贴面流程"))
+			//.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneHint", "同一关卡的全部抓点共用一个世界 X 固定的抓握平面（外法线朝 -X）。平面 X 由关卡自动确定并随抓点保存，新增或编辑抓点时自动投影到同一平面。抓点盒只做圈选并跟随岩面选区。勾选「启用视口放置工具」后，视口在该 X 处显示青色网格，亮线描出已烘焙抓握平面的真实范围；两者仅供编辑参考。此开关只控制显示，不影响应用、烘焙或碰撞"))
+			.Text(NSLOCTEXT("SplitClimbMapEditor", "RoutePlaneHint", "青色网格标出关卡自动确定的抓握深度，亮线标出实际可抓区域。打开或关闭显示即可查看，放置和碰撞会独立更新。"))
+			// 2026.12.05 李奕勋 end
+			// 2026.12.04 李奕勋 end
+			// 2026.12.01 李奕勋 end
 		]
-		// 2026.12.01 李奕勋 end
 
 		// 抓点リスト
 		+ SScrollBox::Slot().Padding(6.0f, 8.0f, 6.0f, 2.0f)
@@ -645,23 +668,40 @@ void SLeeMapEditorPanel::UpdateDynamicText()
 	}
 
 	// 2026.12.01 李奕勋 start
-	// 路線抓握平面：チェック状態と基準表示をツールの現在値へ同期する
+	// 2026.12.05 李奕勋 start
+	// 抓握平面：表示スイッチと平面 X をツールの現在値へ同期する。
+	// 平面 X は基準設定ではなく、レベル内の抓点に保存済みの値から解決したものを表示する。
 	// （SetIsChecked はユーザー操作時のみ OnCheckStateChanged を出すため、既存チェックボックスと同じ書き方でよい）
-	RoutePlaneCheckBox->SetIsChecked(Tool->IsRoutePlaneEnabled() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
+	// 元のコードは消さない
+	//RoutePlaneCheckBox->SetIsChecked(Tool->IsRoutePlaneEnabled() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
+	//FString RoutePlaneLine;
+	//if (Tool->HasRoutePlaneBase())
+	//{
+	//	const AActor* SourceHold = Tool->GetRoutePlaneSourceHold();
+	//	RoutePlaneLine = FString::Printf(TEXT("基准：%s · 基准面 X = %.1f cm"),
+	//		SourceHold ? *SourceHold->GetActorLabel() : TEXT("？"), Tool->GetRoutePlaneBaseX());
+	//}
+	//else
+	//{
+	//	RoutePlaneLine = Tool->IsRoutePlaneEnabled()
+	//		? TEXT("基准：未设置（功能已启用，在下方抓点列表点「设基准」）")
+	//		: TEXT("基准：未设置");
+	//}
+	//RoutePlaneText->SetText(FText::FromString(RoutePlaneLine));
+	RoutePlaneCheckBox->SetIsChecked(Tool->IsGripPlaneVisible() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
+	double PlaneX = 0.0;
+	FString PlaneSource;
 	FString RoutePlaneLine;
-	if (Tool->HasRoutePlaneBase())
+	if (Tool->ResolveGripPlane(PlaneX, PlaneSource))
 	{
-		const AActor* SourceHold = Tool->GetRoutePlaneSourceHold();
-		RoutePlaneLine = FString::Printf(TEXT("基准：%s · 基准面 X = %.1f cm"),
-			SourceHold ? *SourceHold->GetActorLabel() : TEXT("？"), Tool->GetRoutePlaneBaseX());
+		RoutePlaneLine = FString::Printf(TEXT("抓握平面：X = %.2f cm（%s）"), PlaneX, *PlaneSource);
 	}
 	else
 	{
-		RoutePlaneLine = Tool->IsRoutePlaneEnabled()
-			? TEXT("基准：未设置（功能已启用，在下方抓点列表点「设基准」）")
-			: TEXT("基准：未设置");
+		RoutePlaneLine = TEXT("抓握平面：尚未确定（关卡内还没有已迁移的抓点）");
 	}
 	RoutePlaneText->SetText(FText::FromString(RoutePlaneLine));
+	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
 }
 
@@ -950,8 +990,11 @@ TSharedRef<ITableRow> SLeeMapEditorPanel::OnGenerateHoldRow(FLeeHoldListRowPtr I
 {
 	const bool bIsReference = Tool->GetSpecifiedRefs().Contains(InRow->Actor.Get());
 	// 2026.12.01 李奕勋 start
+	// 2026.12.05 李奕勋 start
+	// 基準設定は廃止した（行の「基准中」表示は使わない）。元のコードは消さない
 	// この行が路線抓握平面の基準元抓点か（設基准・解除後に RefreshHoldList で再構築されて反映される）
-	const bool bIsRoutePlaneBase = (Tool->GetRoutePlaneSourceHold() == InRow->Actor.Get());
+	//const bool bIsRoutePlaneBase = (Tool->GetRoutePlaneSourceHold() == InRow->Actor.Get());
+	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
 	return SNew(STableRow<FLeeHoldListRowPtr>, OwnerTable)
 		[
@@ -994,47 +1037,62 @@ TSharedRef<ITableRow> SLeeMapEditorPanel::OnGenerateHoldRow(FLeeHoldListRowPtr I
 				.OnClicked(this, &SLeeMapEditorPanel::HandleEditHoldClicked, InRow)
 			]
 			// 2026.12.01 李奕勋 start
+			// 2026.12.05 李奕勋 start
+			// 行の「设基准」ボタンは廃止した。元のコードは消さない
 			// 基準元の行は「基準中」表示（再クリックで同じ基準を再設定できる）
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 2.0f)
-			[
-				SNew(SButton)
-				.Text(bIsRoutePlaneBase
-					? NSLOCTEXT("SplitClimbMapEditor", "RowRoutePlaneBaseCurrent", "基准中")
-					: NSLOCTEXT("SplitClimbMapEditor", "RowRoutePlaneBase", "设基准"))
-				.ToolTipText(NSLOCTEXT("SplitClimbMapEditor", "RowRoutePlaneBaseTip", "以该抓点外正面的世界 X 作为路线抓握平面基准，并自动启用该功能"))
-				.OnClicked(this, &SLeeMapEditorPanel::HandleSetRoutePlaneBaseClicked, InRow)
-			]
+			//+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 2.0f)
+			//[
+			//	SNew(SButton)
+			//	.Text(bIsRoutePlaneBase
+			//		? NSLOCTEXT("SplitClimbMapEditor", "RowRoutePlaneBaseCurrent", "基准中")
+			//		: NSLOCTEXT("SplitClimbMapEditor", "RowRoutePlaneBase", "设基准"))
+			//	.ToolTipText(NSLOCTEXT("SplitClimbMapEditor", "RowRoutePlaneBaseTip", "以该抓点外正面的世界 X 作为路线抓握平面基准，并自动启用该功能"))
+			//	.OnClicked(this, &SLeeMapEditorPanel::HandleSetRoutePlaneBaseClicked, InRow)
+			//]
+			// 2026.12.05 李奕勋 end
 			// 2026.12.01 李奕勋 end
 		];
 }
 
 // 2026.12.01 李奕勋 start
-void SLeeMapEditorPanel::HandleRoutePlaneEnabledToggled(ECheckBoxState NewState)
+// 2026.12.05 李奕勋 start
+void SLeeMapEditorPanel::HandleGripPlaneVisibleToggled(ECheckBoxState NewState)
 {
-	Tool->SetRoutePlaneEnabled(NewState == ECheckBoxState::Checked);
+	// 表示専用のスイッチ。適用・烘焙・衝突には使わない
+	Tool->SetGripPlaneVisible(NewState == ECheckBoxState::Checked);
 	UpdateDynamicText();
 }
+// 2026.12.05 李奕勋 end
 
-FReply SLeeMapEditorPanel::HandleClearRoutePlaneBase()
-{
-	Tool->ClearRoutePlaneBase();
-	// 行表示の「基準中」を外すためリストを再構築する
-	RefreshHoldList();
-	UpdateDynamicText();
-	return FReply::Handled();
-}
-
-FReply SLeeMapEditorPanel::HandleSetRoutePlaneBaseClicked(FLeeHoldListRowPtr InRow)
-{
-	if (InRow.IsValid() && InRow->Actor.IsValid())
-	{
-		Tool->SetRoutePlaneBaseFromHold(InRow->Actor.Get());
-	}
-	// 行表示の「基準中」を反映するためリストを再構築する
-	RefreshHoldList();
-	UpdateDynamicText();
-	return FReply::Handled();
-}
+// 2026.12.05 李奕勋 start
+// 旧ハンドラ：「启用」チェック・「清除基准」・行の「设基准」。基準設定の廃止に伴い使わない。元のコードは消さない
+//void SLeeMapEditorPanel::HandleRoutePlaneEnabledToggled(ECheckBoxState NewState)
+//{
+//	Tool->SetRoutePlaneEnabled(NewState == ECheckBoxState::Checked);
+//	UpdateDynamicText();
+//}
+//
+//FReply SLeeMapEditorPanel::HandleClearRoutePlaneBase()
+//{
+//	Tool->ClearRoutePlaneBase();
+//	// 行表示の「基準中」を外すためリストを再構築する
+//	RefreshHoldList();
+//	UpdateDynamicText();
+//	return FReply::Handled();
+//}
+//
+//FReply SLeeMapEditorPanel::HandleSetRoutePlaneBaseClicked(FLeeHoldListRowPtr InRow)
+//{
+//	if (InRow.IsValid() && InRow->Actor.IsValid())
+//	{
+//		Tool->SetRoutePlaneBaseFromHold(InRow->Actor.Get());
+//	}
+//	// 行表示の「基準中」を反映するためリストを再構築する
+//	RefreshHoldList();
+//	UpdateDynamicText();
+//	return FReply::Handled();
+//}
+// 2026.12.05 李奕勋 end
 // 2026.12.01 李奕勋 end
 
 #undef LOCTEXT_NAMESPACE

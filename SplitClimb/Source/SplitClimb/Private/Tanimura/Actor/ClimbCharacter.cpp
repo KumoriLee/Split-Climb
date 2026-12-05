@@ -462,22 +462,26 @@ void AClimbCharacter::ReleaseHandGrab(UHandComponent& Hand)
 	Hand.SetRelativeLocation(RelativeLocation);
 }
 
-void AClimbCharacter::ReleaseUnreachableGrabs(double MaxDistance)
-{
-	UHandComponent* Hands[] = { LeftHand.Get(), RightHand.Get() };
-	const double MaxDistanceSquared = FMath::Square(MaxDistance);
-	for (UHandComponent* Hand : Hands) {
-		if (!Hand || !Hand->IsGrabbing()) {
-			continue;
-		}
-
-		const bool bLeft = Hand == LeftHand.Get();
-		if (FVector::DistSquared(GetShoulderWorldLocation(bLeft), Hand->GetGrabLocation()) > MaxDistanceSquared + UE_DOUBLE_KINDA_SMALL_NUMBER) {
-			ReleaseHandGrab(*Hand);
-			UE_LOG(LogTemp, Log, TEXT("%s hand grab: lost reach"), bLeft ? TEXT("Left") : TEXT("Right"));
-		}
-	}
-}
+// 2026.12.04 Lee start
+// @brief 肩から届かなくなった固定だけを解除する。
+//void AClimbCharacter::ReleaseUnreachableGrabs(double MaxDistance)
+//{
+//	UHandComponent* Hands[] = { LeftHand.Get(), RightHand.Get() };
+//	const double MaxDistanceSquared = FMath::Square(MaxDistance);
+//	for (UHandComponent* Hand : Hands) {
+//		if (!Hand || !Hand->IsGrabbing()) {
+//			continue;
+//		}
+//
+//		const bool bLeft = Hand == LeftHand.Get();
+//		if (FVector::DistSquared(GetShoulderWorldLocation(bLeft), Hand->GetGrabLocation()) > MaxDistanceSquared + UE_DOUBLE_KINDA_SMALL_NUMBER) {
+//			ReleaseHandGrab(*Hand);
+//			UE_LOG(LogTemp, Log, TEXT("%s hand grab: lost reach"), bLeft ? TEXT("Left") : TEXT("Right"));
+//		}
+//	}
+//}
+//←元のコードは消さない
+// 2026.12.04 Lee end
 
 void AClimbCharacter::UpdateBodyMovement(float DeltaTime)
 {
@@ -488,11 +492,13 @@ void AClimbCharacter::UpdateBodyMovement(float DeltaTime)
 
 	const UClimbSettings* Settings = GetClimbSettings();
 	const double MaxArmDistance = FMath::Max(0.0, static_cast<double>(Settings->MaxHandBodyDistance)) + ArmDistanceTolerance;
-	ReleaseUnreachableGrabs(MaxArmDistance);
-	if (!HasGrabbingHand()) {
-		UpdateMovementMode();
-		return;
-	}
+	// 2026.12.04 Lee start
+	//ReleaseUnreachableGrabs(MaxArmDistance);←元のコードは消さない
+	//if (!HasGrabbingHand()) {
+	//	UpdateMovementMode();
+	//	return;
+	//}←元のコードは消さない
+	// 2026.12.04 Lee end
 
 	/** @brief 法線が傾いた岩面でも、体の左右とワールドの上下にだけ移動する。 */
 	const FVector BodyRight = FRotationMatrix(FRotator(0.0, GetActorRotation().Yaw, 0.0)).GetUnitAxis(EAxis::Y);
@@ -533,7 +539,9 @@ void AClimbCharacter::UpdateBodyMovement(float DeltaTime)
 	const double StartHeight = GetActorLocation().Z;
 	FHitResult Hit;
 	const FVector2D AllowedDelta = MoveClimbStep(RequestedDelta, Hit);
-	ReleaseUnreachableGrabs(MaxArmDistance);
+	// 2026.12.04 Lee start
+	//ReleaseUnreachableGrabs(MaxArmDistance);←元のコードは消さない
+	// 2026.12.04 Lee end
 	if (!HasGrabbingHand()) {
 		UpdateMovementMode();
 		return;
@@ -546,7 +554,9 @@ void AClimbCharacter::UpdateBodyMovement(float DeltaTime)
 	if (RequestedDelta.Y < 0.0 && RemainingDownDelta < -UE_DOUBLE_SMALL_NUMBER && Hit.bBlockingHit && !bSupported) {
 		FHitResult DownHit;
 		const FVector2D DownDelta = MoveClimbStep(FVector2D(0.0, RemainingDownDelta), DownHit);
-		ReleaseUnreachableGrabs(MaxArmDistance);
+		// 2026.12.04 Lee start
+		//ReleaseUnreachableGrabs(MaxArmDistance);←元のコードは消さない
+		// 2026.12.04 Lee end
 		if (!HasGrabbingHand()) {
 			UpdateMovementMode();
 			return;
@@ -559,11 +569,12 @@ void AClimbCharacter::UpdateBodyMovement(float DeltaTime)
 	}
 }
 
+// 2026.12.04 Lee start
 FVector2D AClimbCharacter::ConstrainGrabMovement(const FVector2D& RequestedDelta, const FVector& BodyRight, double MaxDistance) const
 {
 	struct FArmReach {
 		FVector2D Center;
-		double Radius;
+		double RadiusSquared;
 	};
 
 	TArray<FArmReach, TInlineAllocator<2>> ArmReaches;
@@ -578,12 +589,13 @@ FVector2D AClimbCharacter::ConstrainGrabMovement(const FVector2D& RequestedDelta
 		/** @brief 前後距離を差し引き、体の操作平面で腕が届く円を求める。 */
 		const double DepthSquared = FMath::Max(0.0, Arm.SizeSquared() - PlanarArm.SizeSquared());
 		const double RadiusSquared = FMath::Max(0.0, FMath::Square(MaxDistance) - DepthSquared);
-		ArmReaches.Add(FArmReach{ -PlanarArm, FMath::Sqrt(RadiusSquared) });
+		/** @brief 既に境界の外から始まっている腕は、現在距離を一時上限にして縮む方向だけを許す。 */
+		ArmReaches.Add(FArmReach{ -PlanarArm, FMath::Max(RadiusSquared, PlanarArm.SizeSquared()) });
 	}
 
 	const auto IsReachable = [&ArmReaches](const FVector2D& Delta) {
 		for (const FArmReach& Reach : ArmReaches) {
-			if ((Delta - Reach.Center).SizeSquared() > FMath::Square(Reach.Radius) + UE_DOUBLE_KINDA_SMALL_NUMBER) {
+			if ((Delta - Reach.Center).SizeSquared() > Reach.RadiusSquared) {
 				return false;
 			}
 		}
@@ -594,22 +606,7 @@ FVector2D AClimbCharacter::ConstrainGrabMovement(const FVector2D& RequestedDelta
 		return RequestedDelta;
 	}
 
-	/** @brief 円の境界に沿って動けるよう、入力先を可動範囲へ投影する。 */
-	FVector2D AllowedDelta = RequestedDelta;
-	for (int32 Iteration = 0; Iteration < 8; ++Iteration) {
-		for (const FArmReach& Reach : ArmReaches) {
-			const FVector2D Radial = AllowedDelta - Reach.Center;
-			const double Distance = Radial.Size();
-			if (Distance > Reach.Radius) {
-				AllowedDelta = Reach.Center + Radial * (Reach.Radius / Distance);
-			}
-		}
-		if (IsReachable(AllowedDelta)) {
-			return AllowedDelta;
-		}
-	}
-
-	/** @brief 両手の円の交差が狭い場合は、元の入力方向で届く範囲まで進む。 */
+	/** @brief 円への投影は横滑りを生むため、入力直線に沿って最も近い境界まで移動量を切り詰める。 */
 	double ReachableFraction = 0.0;
 	double UnreachableFraction = 1.0;
 	for (int32 Iteration = 0; Iteration < 20; ++Iteration) {
@@ -622,6 +619,75 @@ FVector2D AClimbCharacter::ConstrainGrabMovement(const FVector2D& RequestedDelta
 	}
 	return RequestedDelta * ReachableFraction;
 }
+// 2026.12.04 Lee end
+
+// 2026.12.04 Lee start
+// @brief 旧実装：円への投影で境界に沿わせると横滑りが発生するため、入力直線での切り詰めに置き換えた。
+//FVector2D AClimbCharacter::ConstrainGrabMovement(const FVector2D& RequestedDelta, const FVector& BodyRight, double MaxDistance) const
+//{
+//	struct FArmReach {
+//		FVector2D Center;
+//		double Radius;
+//	};
+//
+//	TArray<FArmReach, TInlineAllocator<2>> ArmReaches;
+//	const UHandComponent* Hands[] = { LeftHand.Get(), RightHand.Get() };
+//	for (const UHandComponent* Hand : Hands) {
+//		if (!Hand || !Hand->IsGrabbing()) {
+//			continue;
+//		}
+//
+//		const FVector Arm = GetShoulderWorldLocation(Hand == LeftHand.Get()) - Hand->GetGrabLocation();
+//		const FVector2D PlanarArm(FVector::DotProduct(Arm, BodyRight), Arm.Z);
+//		/** @brief 前後距離を差し引き、体の操作平面で腕が届く円を求める。 */
+//		const double DepthSquared = FMath::Max(0.0, Arm.SizeSquared() - PlanarArm.SizeSquared());
+//		const double RadiusSquared = FMath::Max(0.0, FMath::Square(MaxDistance) - DepthSquared);
+//		ArmReaches.Add(FArmReach{ -PlanarArm, FMath::Sqrt(RadiusSquared) });
+//	}
+//
+//	const auto IsReachable = [&ArmReaches](const FVector2D& Delta) {
+//		for (const FArmReach& Reach : ArmReaches) {
+//			if ((Delta - Reach.Center).SizeSquared() > FMath::Square(Reach.Radius) + UE_DOUBLE_KINDA_SMALL_NUMBER) {
+//				return false;
+//			}
+//		}
+//		return true;
+//	};
+//
+//	if (IsReachable(RequestedDelta)) {
+//		return RequestedDelta;
+//	}
+//
+//	/** @brief 円の境界に沿って動けるよう、入力先を可動範囲へ投影する。 */
+//	FVector2D AllowedDelta = RequestedDelta;
+//	for (int32 Iteration = 0; Iteration < 8; ++Iteration) {
+//		for (const FArmReach& Reach : ArmReaches) {
+//			const FVector2D Radial = AllowedDelta - Reach.Center;
+//			const double Distance = Radial.Size();
+//			if (Distance > Reach.Radius) {
+//				AllowedDelta = Reach.Center + Radial * (Reach.Radius / Distance);
+//			}
+//		}
+//		if (IsReachable(AllowedDelta)) {
+//			return AllowedDelta;
+//		}
+//	}
+//
+//	/** @brief 両手の円の交差が狭い場合は、元の入力方向で届く範囲まで進む。 */
+//	double ReachableFraction = 0.0;
+//	double UnreachableFraction = 1.0;
+//	for (int32 Iteration = 0; Iteration < 20; ++Iteration) {
+//		const double Fraction = (ReachableFraction + UnreachableFraction) * 0.5;
+//		if (IsReachable(RequestedDelta * Fraction)) {
+//			ReachableFraction = Fraction;
+//		} else {
+//			UnreachableFraction = Fraction;
+//		}
+//	}
+//	return RequestedDelta * ReachableFraction;
+//}
+//←元のコードは消さない
+// 2026.12.04 Lee end
 // 2026.12.03 Lee end
 
 void AClimbCharacter::UpdateMovementMode()

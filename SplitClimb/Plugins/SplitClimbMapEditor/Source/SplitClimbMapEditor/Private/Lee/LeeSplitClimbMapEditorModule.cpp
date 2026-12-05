@@ -34,6 +34,7 @@
 #include "IPlacementModeModule.h"
 #include "Modules/ModuleManager.h"
 #include "Engine/StaticMesh.h"
+#include "PrimitiveDrawInterface.h"
 #include "ToolMenu.h"
 #include "ToolMenuOwner.h"
 #include "ToolMenus.h"
@@ -46,6 +47,27 @@ IMPLEMENT_MODULE(FLeeSplitClimbMapEditorModule, SplitClimbMapEditor)
 
 namespace
 {
+	// 2026.12.05 李奕勋 start
+	const FEditorModeID GripPlaneOverlayModeID(TEXT("EM_LeeSplitClimbGripPlaneOverlay"));
+
+	/** @brief 選択や配置の操作を受け取らず、編集ビューポートに抓握平面だけを描く。 */
+	class FLeeGripPlaneOverlayMode final : public FEdMode
+	{
+	public:
+		bool IsCompatibleWith(FEditorModeID) const override { return true; }
+		bool UsesTransformWidget() const override { return false; }
+		bool UsesTransformWidget(UE::Widget::EWidgetMode) const override { return false; }
+
+		void Render(const FSceneView*, FViewport*, FPrimitiveDrawInterface* PDI) override
+		{
+			if (PDI && !PDI->IsHitTesting())
+			{
+				GetLeeSplitClimbMapEditorTool()->RenderRoutePlanePreview(PDI);
+			}
+		}
+	};
+	// 2026.12.05 李奕勋 end
+
 	/** @brief 原生配置カテゴリのハンドル名。 */
 	const FName NativePlacementCategoryName(TEXT("LeeSplitClimbRocks"));
 
@@ -124,6 +146,16 @@ void FLeeSplitClimbMapEditorModule::StartupModule()
 		/*bVisible*/ true,
 		/*PriorityOrder*/ 100);
 
+	// 2026.12.05 李奕勋 start
+	/** @brief 地図切り替えでモードが解除された場合にも描画専用モードを復帰させる。 */
+	FEditorModeRegistry::Get().RegisterMode<FLeeGripPlaneOverlayMode>(GripPlaneOverlayModeID);
+	GripPlaneMapOpenedHandle = FEditorDelegates::OnMapOpened.AddLambda([](const FString&, bool)
+	{
+		GLevelEditorModeTools().AddDefaultMode(GripPlaneOverlayModeID);
+		GLevelEditorModeTools().ActivateMode(GripPlaneOverlayModeID);
+	});
+	// 2026.12.05 李奕勋 end
+
 	// ドッキング可能なパネルタブを登録する
 	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
 		LeeMapEditor::TabID,
@@ -160,12 +192,22 @@ void FLeeSplitClimbMapEditorModule::StartupModule()
 	if (GIsRunning)
 	{
 		RegisterNativePlacement();
+		// 2026.12.05 李奕勋 start
+		ToolInstance->EnsureLevelGripPlane();
+		GLevelEditorModeTools().AddDefaultMode(GripPlaneOverlayModeID);
+		GLevelEditorModeTools().ActivateMode(GripPlaneOverlayModeID);
+		// 2026.12.05 李奕勋 end
 	}
 	else
 	{
 		EditorInitializedHandle = FEditorDelegates::OnEditorInitialized.AddLambda( [this](double)
 		{
 			RegisterNativePlacement();
+			// 2026.12.05 李奕勋 start
+			ToolInstance->EnsureLevelGripPlane();
+			GLevelEditorModeTools().AddDefaultMode(GripPlaneOverlayModeID);
+			GLevelEditorModeTools().ActivateMode(GripPlaneOverlayModeID);
+			// 2026.12.05 李奕勋 end
 		});
 	}
 	// 2026.11.19 Lee end
@@ -177,6 +219,16 @@ void FLeeSplitClimbMapEditorModule::ShutdownModule()
 
 	// 2026.11.19 Lee start
 	FEditorDelegates::OnEditorInitialized.Remove(EditorInitializedHandle);
+	// 2026.12.05 李奕勋 start
+	FEditorDelegates::OnMapOpened.Remove(GripPlaneMapOpenedHandle);
+	/** @brief 終了時はレベルエディタが既に破棄されるため、稼働中のモジュール解除時だけモードを止める。 */
+	if (GEditor && !IsEngineExitRequested())
+	{
+		GLevelEditorModeTools().RemoveDefaultMode(GripPlaneOverlayModeID);
+		GLevelEditorModeTools().DeactivateMode(GripPlaneOverlayModeID);
+	}
+	FEditorModeRegistry::Get().UnregisterMode(GripPlaneOverlayModeID);
+	// 2026.12.05 李奕勋 end
 	// 2026.11.19 Lee end
 	// 2026.11.25 Lee start
 	// StartupModule で登録したポストアクタ tick 通知を対称に解除する
@@ -464,7 +516,10 @@ void FLeeSplitClimbMapEditorModule::DrawGrabHoldDebug(UWorld* World)
 		// 以降でセクション頂点・インデックスを読むため UProceduralMeshComponent へ受け直す
 		// （Cast 失敗は nullptr となり、下の判定で描画対象から除外される）。元のコードは消さない
 		//UPrimitiveComponent* GeneratedSurface = LeeClimbSurfaceBake::FindSurface(Actor);
-		UProceduralMeshComponent* GeneratedSurface = Cast<UProceduralMeshComponent>(LeeClimbSurfaceBake::FindSurface(Actor));
+		// 2026.12.05 李奕勋 start
+		//UProceduralMeshComponent* GeneratedSurface = Cast<UProceduralMeshComponent>(LeeClimbSurfaceBake::FindSurface(Actor));
+		UProceduralMeshComponent* GeneratedSurface = LeeClimbSurfaceBake::FindPlane(Actor);
+		// 2026.12.05 李奕勋 end
 		// 2026.12.02 Lee end
 		if (!GeneratedSurface
 			|| !GeneratedSurface->IsRegistered()
@@ -541,8 +596,11 @@ void FLeeSplitClimbMapEditorModule::DrawGrabHoldDebug(UWorld* World)
 		// 盒体の外向き：ローカル +Y をスケール込みで変換してから正規化する。
 		// TransformVector はスケール符号（Y 軸ミラー）を反映するため、負スケールでも実際の外向きに沿う
 		// （GetUnitAxis は回転のみで符号を失うため使わない）
-		const FTransform BoxTransform = BoxComp->GetComponentTransform();
-		const FVector OutwardDir = BoxTransform.TransformVector(FVector::YAxisVector).GetSafeNormal();
+		// 2026.12.05 李奕勋 start
+		//const FTransform BoxTransform = BoxComp->GetComponentTransform();
+		//const FVector OutwardDir = BoxTransform.TransformVector(FVector::YAxisVector).GetSafeNormal();
+		const FVector OutwardDir = -FVector::XAxisVector;
+		// 2026.12.05 李奕勋 end
 
 		// 生成面の頂点は生成面コンポーネントの局所空間（盒体へ恒等アタッチ）で保持されているため、
 		// 生成面自身のコンポーネント変換でワールドへ変換する（非一様スケール・ミラー込み）
@@ -619,74 +677,83 @@ namespace
 	 */
 	void LeeBakeClimbSurfacesCommand()
 	{
-		UWorld* World = GLevelEditorModeTools().GetWorld();
-		if (!World || !World->IsEditorWorld())
-		{
-			UE_LOG(LogLeeSplitClimbMapEditor, Warning,
-				TEXT("[BakeClimbSurfaces] 没有可用的编辑世界，请在关卡编辑器中打开目标关卡后重试"));
-			return;
-		}
+	// 2026.12.05 李奕勋 start
+	// レベルの全抓点を抓握平面（固定 X）へ再烘焙する。
+	// 実体はツール（RebakeLevelGripPlane）に集約し、平面 X の決定（保存済みの値を優先）、貼附先岩体の再クリップ、
+	// 岩体が無い抓点の保存済み裁切面への退避、逐点ログと集計を一括で行う。
+	// 単一のトランザクションで実行し、レベルの自動保存は行わない。
+	// 旧実装（貼附先岩体で 1 抓点ずつ烘焙するループ）は下にコメントで残す。元のコードは消さない
+	const FString Summary = GetLeeSplitClimbMapEditorTool()->RebakeLevelGripPlane();
+	UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("[BakeClimbSurfaces] %s"), *Summary);
+	//UWorld* World = GLevelEditorModeTools().GetWorld();
+	//if (!World || !World->IsEditorWorld())
+	//{
+	//	UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+	//		TEXT("[BakeClimbSurfaces] 没有可用的编辑世界，请在关卡编辑器中打开目标关卡后重试"));
+	//	return;
+	//}
 
-		// 共有ツール実体の抓点一覧（IsHoldActor 判定込み）をそのまま使う
-		const TArray<AActor*> Holds = GetLeeSplitClimbMapEditorTool()->CollectHoldActors();
-		if (Holds.Num() == 0)
-		{
-			UE_LOG(LogLeeSplitClimbMapEditor, Warning,
-				TEXT("[BakeClimbSurfaces] 当前关卡没有抓点，无需烘焙"));
-			return;
-		}
+	//// 共有ツール実体の抓点一覧（IsHoldActor 判定込み）をそのまま使う
+	//const TArray<AActor*> Holds = GetLeeSplitClimbMapEditorTool()->CollectHoldActors();
+	//if (Holds.Num() == 0)
+	//{
+	//	UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+	//		TEXT("[BakeClimbSurfaces] 当前关卡没有抓点，无需烘焙"));
+	//	return;
+	//}
 
-		UE_LOG(LogLeeSplitClimbMapEditor, Log,
-			TEXT("[BakeClimbSurfaces] 开始：世界 %s，抓点 %d 个"),
-			*World->GetName(), Holds.Num());
+	//UE_LOG(LogLeeSplitClimbMapEditor, Log,
+	//	TEXT("[BakeClimbSurfaces] 开始：世界 %s，抓点 %d 个"),
+	//	*World->GetName(), Holds.Num());
 
-		int32 OkCount = 0;
-		int32 FailCount = 0;
-		for (AActor* Hold : Holds)
-		{
-			if (!Hold || Hold->IsPendingKillPending())
-			{
-				continue;
-			}
+	//int32 OkCount = 0;
+	//int32 FailCount = 0;
+	//for (AActor* Hold : Holds)
+	//{
+	//	if (!Hold || Hold->IsPendingKillPending())
+	//	{
+	//		continue;
+	//	}
 
-			FString Message;
-			// 一括コマンドの烘焙ソースは「抓点の貼附先岩体」（ルート盒体の AttachParent）を
-			// 静的メッシュコンポーネントへ変換したものに限る。
-			// FindSurface の生成面（UProceduralMeshComponent）は岩体原件ではないためソースに使わない
-			UStaticMeshComponent* Rock = Hold->GetRootComponent()
-				? Cast<UStaticMeshComponent>(Hold->GetRootComponent()->GetAttachParent())
-				: nullptr;
-			if (!Rock)
-			{
-				++FailCount;
-				// 無効ソースは変更前に拒否する（旧生成面の残留を防ぐ）。握り潰さず明確に告知する
-				UE_LOG(LogLeeSplitClimbMapEditor, Warning,
-					TEXT("[BakeClimbSurfaces] %s（%s）：无有效贴附静态网格，已拒绝烘焙（抓点悬空或贴附对象不是静态网格岩体）"),
-					*Hold->GetName(), *Hold->GetActorLabel());
-				continue;
-			}
+	//	FString Message;
+	//	// 一括コマンドの烘焙ソースは「抓点の貼附先岩体」（ルート盒体の AttachParent）を
+	//	// 静的メッシュコンポーネントへ変換したものに限る。
+	//	// FindSurface の生成面（UProceduralMeshComponent）は岩体原件ではないためソースに使わない
+	//	UStaticMeshComponent* Rock = Hold->GetRootComponent()
+	//		? Cast<UStaticMeshComponent>(Hold->GetRootComponent()->GetAttachParent())
+	//		: nullptr;
+	//	if (!Rock)
+	//	{
+	//		++FailCount;
+	//		// 無効ソースは変更前に拒否する（旧生成面の残留を防ぐ）。握り潰さず明確に告知する
+	//		UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+	//			TEXT("[BakeClimbSurfaces] %s（%s）：无有效贴附静态网格，已拒绝烘焙（抓点悬空或贴附对象不是静态网格岩体）"),
+	//			*Hold->GetName(), *Hold->GetActorLabel());
+	//		continue;
+	//	}
 
-			if (LeeClimbSurfaceBake::Bake(Hold, Rock, Message))
-			{
-				++OkCount;
-				UE_LOG(LogLeeSplitClimbMapEditor, Log,
-					TEXT("[BakeClimbSurfaces] %s（%s）：岩体 %s / %s，%s"),
-					*Hold->GetName(), *Hold->GetActorLabel(),
-					Rock->GetOwner() ? *Rock->GetOwner()->GetActorLabel() : TEXT("?"),
-					*Rock->GetName(), *Message);
-			}
-			else
-			{
-				++FailCount;
-				UE_LOG(LogLeeSplitClimbMapEditor, Warning,
-					TEXT("[BakeClimbSurfaces] %s（%s）：烘焙被拒绝，%s"),
-					*Hold->GetName(), *Hold->GetActorLabel(), *Message);
-			}
-		}
+	//	if (LeeClimbSurfaceBake::Bake(Hold, Rock, Message))
+	//	{
+	//		++OkCount;
+	//		UE_LOG(LogLeeSplitClimbMapEditor, Log,
+	//			TEXT("[BakeClimbSurfaces] %s（%s）：岩体 %s / %s，%s"),
+	//			*Hold->GetName(), *Hold->GetActorLabel(),
+	//			Rock->GetOwner() ? *Rock->GetOwner()->GetActorLabel() : TEXT("?"),
+	//			*Rock->GetName(), *Message);
+	//	}
+	//	else
+	//	{
+	//		++FailCount;
+	//		UE_LOG(LogLeeSplitClimbMapEditor, Warning,
+	//			TEXT("[BakeClimbSurfaces] %s（%s）：烘焙被拒绝，%s"),
+	//			*Hold->GetName(), *Hold->GetActorLabel(), *Message);
+	//	}
+	//}
 
-		UE_LOG(LogLeeSplitClimbMapEditor, Log,
-			TEXT("[BakeClimbSurfaces] 完成：成功 %d，失败 %d。关卡未自动保存，请确认日志后手动保存"),
-			OkCount, FailCount);
+	//UE_LOG(LogLeeSplitClimbMapEditor, Log,
+	//	TEXT("[BakeClimbSurfaces] 完成：成功 %d，失败 %d。关卡未自动保存，请确认日志后手动保存"),
+	//	OkCount, FailCount);
+	// 2026.12.05 李奕勋 end
 	}
 
 	/** @brief splitclimb.BakeClimbSurfaces の登録（開発用エディタコマンド）。 */

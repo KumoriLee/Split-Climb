@@ -6,8 +6,24 @@
 #include "GameFramework/Actor.h"
 #include "MeshDescription.h"
 #include "ProceduralMeshComponent.h"
+// 2026.12.05 李奕勋 start
+// 抓握平面（固定 X 平面）への投影・レベル単位の自動移行に使う
+// （レベル走査は Engine/Level.h・EngineUtils.h、自動基準の出生点は GameFramework/PlayerStart.h、
+//   ComponentTags に保存した平面 X の読み書きは FCString::Snprintf と LexTryParseString）
+#include "Containers/UnrealString.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerStart.h"
+#include "Misc/CString.h"
+#include "UObject/Object.h"
+// 2026.12.05 李奕勋 end
 
 const FName LeeClimbSurfaceBake::SurfaceTag(TEXT("LeeClimbSurfaceBake"));
+// 2026.12.05 李奕勋 start
+const FName LeeClimbSurfaceBake::PlaneTag(TEXT("LeeClimbGripPlane"));
+const FName LeeClimbSurfaceBake::PlaneXTagPrefix(TEXT("LeeClimbGripPlaneX="));
+// 2026.12.05 李奕勋 end
 
 namespace
 {
@@ -74,11 +90,536 @@ namespace
 			|| (P[0].Z >  Half.Z && P[1].Z >  Half.Z && P[2].Z >  Half.Z)
 			|| (P[0].Z < -Half.Z && P[1].Z < -Half.Z && P[2].Z < -Half.Z);
 	}
+
+	// 2026.12.05 李奕勋 start
+	// ---------------------------------------------------------------------------
+	// 抓握平面（固定 X 平面）用の内部ヘルパー
+	// ---------------------------------------------------------------------------
+
+	/** @brief 並べ替えの比較に使う距離・座標を 0.01 cm 単位へ丸める（近似一致による順序の不整合を避ける）。 */
+	double QuantizeKey(const double InValue)
+	{
+		return FMath::RoundToDouble(InValue * 100.0);
+	}
+
+	/** @brief 平面 X を ComponentTags 用のタグへ変換する（double が往復できるよう有効数字 17 桁で書く）。 */
+	FName MakePlaneXTag(const double InPlaneX)
+	{
+		// CRT の書式指定を使い、解析（Atod）との間で double が桁落ちなく往復するようにする
+		TCHAR NumberBuffer[64] = {};
+		FCString::Snprintf(NumberBuffer, UE_ARRAY_COUNT(NumberBuffer), TEXT("%.17g"), InPlaneX);
+		const FString TagString = LeeClimbSurfaceBake::PlaneXTagPrefix.ToString() + NumberBuffer;
+		return FName(*TagString);
+	}
+
+	/** @brief タグから平面 X を読む。接頭辞が違う・値を解析できない・有限でない場合は false。 */
+	bool ParsePlaneXTag(const FName& InTag, double& OutPlaneX)
+	{
+		static const FString PlaneXTagPrefixString = LeeClimbSurfaceBake::PlaneXTagPrefix.ToString();
+		const FString TagString = InTag.ToString();
+		if (TagString.Len() <= PlaneXTagPrefixString.Len() || !TagString.StartsWith(PlaneXTagPrefixString))
+		{
+			return false;
+		}
+		return LexTryParseString(OutPlaneX, *TagString.RightChop(PlaneXTagPrefixString.Len())) && FMath::IsFinite(OutPlaneX);
+	}
+
+	/** @brief 生成面コンポーネント（SurfaceTag 付き UProceduralMeshComponent）をすべて集める。 */
+	void CollectSurfaceComponents(AActor* Hold, TArray<UProceduralMeshComponent*>& OutComponents)
+	{
+		OutComponents.Reset();
+		if (!Hold)
+		{
+			return;
+		}
+		TArray<UProceduralMeshComponent*> ProcComps;
+		Hold->GetComponents<UProceduralMeshComponent>(ProcComps);
+		for (UProceduralMeshComponent* ProcComp : ProcComps)
+		{
+			if (IsValid(ProcComp) && ProcComp->ComponentTags.Contains(LeeClimbSurfaceBake::SurfaceTag))
+			{
+				OutComponents.Add(ProcComp);
+			}
+		}
+	}
+
+	/** @brief 生成面コンポーネントの section 0 をワールド三角形（3 頂点ずつ）として読む。範囲外インデックスの組は捨てる。 */
+	bool ReadSectionWorldTriangles(UProceduralMeshComponent* Comp, TArray<FVector>& OutWorldVertices)
+	{
+		OutWorldVertices.Reset();
+		if (!Comp || Comp->GetNumSections() <= 0)
+		{
+			return false;
+		}
+		const FProcMeshSection* Section = Comp->GetProcMeshSection(0);
+		if (!Section || Section->ProcVertexBuffer.Num() < 3 || Section->ProcIndexBuffer.Num() < 3)
+		{
+			return false;
+		}
+
+		const int32 NumVerts = Section->ProcVertexBuffer.Num();
+		const FTransform SurfaceTransform = Comp->GetComponentTransform();
+		OutWorldVertices.Reserve(Section->ProcIndexBuffer.Num());
+		for (int32 Base = 0; Base + 2 < Section->ProcIndexBuffer.Num(); Base += 3)
+		{
+			const int32 Indices[3] =
+			{
+				static_cast<int32>(Section->ProcIndexBuffer[Base]),
+				static_cast<int32>(Section->ProcIndexBuffer[Base + 1]),
+				static_cast<int32>(Section->ProcIndexBuffer[Base + 2])
+			};
+			if (Indices[0] < 0 || Indices[0] >= NumVerts
+				|| Indices[1] < 0 || Indices[1] >= NumVerts
+				|| Indices[2] < 0 || Indices[2] >= NumVerts)
+			{
+				continue;
+			}
+			for (const int32 VertexIndex : Indices)
+			{
+				OutWorldVertices.Add(SurfaceTransform.TransformPosition(Section->ProcVertexBuffer[VertexIndex].Position));
+			}
+		}
+		return OutWorldVertices.Num() > 0;
+	}
+
+	/** @brief 生成面が保存済みの裁切面として使えるか（登録済み・クエリ有効・Climbable を Block・section 0 が非空）。 */
+	bool IsQueryableSurface(UProceduralMeshComponent* Comp)
+	{
+		return Comp
+			&& Comp->IsRegistered()
+			&& Comp->IsQueryCollisionEnabled()
+			&& Comp->GetCollisionResponseToChannel(ECC_GameTraceChannel1) == ECR_Block
+			&& Comp->GetNumSections() > 0;
+	}
+
+	/** @brief 抓点の保存済み裁切面（クエリ可能な旧生成面）をワールド三角形として読む。 */
+	bool ReadSavedSurfaceTriangles(AActor* Hold, TArray<FVector>& OutWorldVertices)
+	{
+		UProceduralMeshComponent* SavedSurface = Cast<UProceduralMeshComponent>(LeeClimbSurfaceBake::FindSurface(Hold));
+		return IsQueryableSurface(SavedSurface) && ReadSectionWorldTriangles(SavedSurface, OutWorldVertices);
+	}
+
+	/** @brief 平面コンポーネントのタグを現在の X へ整える（PlaneTag を付け、旧い X タグを置き換える）。 */
+	void UpdatePlaneTags(UProceduralMeshComponent& Comp, const double InPlaneX)
+	{
+		Comp.ComponentTags.RemoveAll([](const FName& InTag)
+		{
+			return InTag.ToString().StartsWith(LeeClimbSurfaceBake::PlaneXTagPrefix.ToString());
+		});
+		Comp.ComponentTags.AddUnique(LeeClimbSurfaceBake::PlaneTag);
+		Comp.ComponentTags.AddUnique(MakePlaneXTag(InPlaneX));
+	}
+
+	/** @brief 抓点盒体の Climbable 応答を Ignore へ揃える（既に Ignore なら何もしない）。 */
+	void EnsureBoxIgnoresClimbable(UBoxComponent& BoxComp)
+	{
+		if (BoxComp.GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Ignore)
+		{
+			BoxComp.Modify();
+			BoxComp.SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+		}
+	}
+
+	/** @brief 生成面コンポーネントを絶対変換にする（位置・回転・スケールとも親の姿勢に依存しない）。 */
+	void EnsureAbsoluteTransform(USceneComponent& Comp)
+	{
+		if (!Comp.IsUsingAbsoluteLocation())
+		{
+			Comp.SetUsingAbsoluteLocation(true);
+		}
+		if (!Comp.IsUsingAbsoluteRotation())
+		{
+			Comp.SetUsingAbsoluteRotation(true);
+		}
+		if (!Comp.IsUsingAbsoluteScale())
+		{
+			Comp.SetUsingAbsoluteScale(true);
+		}
+	}
+
+	/**
+	 * @brief 生成面コンポーネントを新規作成し、抓点のインスタンスコンポーネントとして登録する。
+	 *        作成・登録の手順（非表示・Query Only・Climbable のみ Block・インスタンスコンポーネント化）は
+	 *        従来の Bake と同じ。相対変換の代わりに絶対変換を使い、平面の世界軸を盒体や岩体から独立させる。
+	 * @param Hold 抓点アクタ（AddInstanceComponent の前に Modify を呼ぶ）。
+	 * @param BoxComp 抓点のルート盒体（アタッチ先・可動性の参照元）。
+	 * @return 登録済みの生成面コンポーネント。
+	 */
+	UProceduralMeshComponent* CreateSurfaceComponent(AActor& Hold, UBoxComponent& BoxComp)
+	{
+		UProceduralMeshComponent* SurfaceComp = NewObject<UProceduralMeshComponent>(&Hold, NAME_None, RF_Transactional);
+		SurfaceComp->ComponentTags.AddUnique(LeeClimbSurfaceBake::SurfaceTag);
+		SurfaceComp->bUseComplexAsSimpleCollision = true;
+		SurfaceComp->SetGenerateOverlapEvents(false);
+		SurfaceComp->SetCollisionObjectType(ECC_WorldStatic);
+		SurfaceComp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		SurfaceComp->SetCollisionResponseToAllChannels(ECR_Ignore);
+		SurfaceComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
+		SurfaceComp->SetVisibility(false);
+		SurfaceComp->SetHiddenInGame(true);
+		SurfaceComp->SetCastShadow(false);
+		SurfaceComp->SetMobility(BoxComp.Mobility);
+		// 絶対変換：平面の世界軸と X を、盒体（岩面選区の姿勢）や岩体から独立させる。
+		// 盒体へアタッチしたまま相対変換を使うと、岩体・盒体の回転やスケールを引き継いで X や向きがずれる
+		EnsureAbsoluteTransform(*SurfaceComp);
+		SurfaceComp->SetupAttachment(&BoxComp);
+		SurfaceComp->OnComponentCreated();
+		// AddInstanceComponent の前に Hold を Modify し、undo でインスタンス配列ごと復元できるようにする
+		Hold.Modify();
+		Hold.AddInstanceComponent(SurfaceComp);
+		SurfaceComp->RegisterComponent();
+		return SurfaceComp;
+	}
+
+	/**
+	 * @brief 三角形群の代表 X を返す（自動基準の平面 X の算出方法）。
+	 *        盒体中心の YZ に最も近い三角形（質心距離。同距離なら収集順で最初のもの）を 1 つ選び、
+	 *        その 3 頂点の世界 X の中央値を返す。頂点 1 つの外れ値に左右されず、計算順が変わらない限り同じ値になる。
+	 * @param InWorldVertices 世界三角形（3 頂点ずつ）。
+	 * @param InBoxCenter 盒体中心（ワールド）。近さの基準点と、三角形が無いときの代用値。
+	 * @return 代表の世界 X（cm）。三角形が無ければ盒体中心の X。
+	 */
+	double ComputeRepresentativePlaneX(const TArray<FVector>& InWorldVertices, const FVector& InBoxCenter)
+	{
+		double BestDistanceSq = TNumericLimits<double>::Max();
+		double ResultX = InBoxCenter.X;
+		for (int32 Base = 0; Base + 2 < InWorldVertices.Num(); Base += 3)
+		{
+			const FVector& A = InWorldVertices[Base];
+			const FVector& B = InWorldVertices[Base + 1];
+			const FVector& C = InWorldVertices[Base + 2];
+			const double DeltaY = (A.Y + B.Y + C.Y) / 3.0 - InBoxCenter.Y;
+			const double DeltaZ = (A.Z + B.Z + C.Z) / 3.0 - InBoxCenter.Z;
+			const double DistanceSq = DeltaY * DeltaY + DeltaZ * DeltaZ;
+			if (DistanceSq >= BestDistanceSq)
+			{
+				continue;
+			}
+			BestDistanceSq = DistanceSq;
+			// 3 頂点 X の中央値 ＝ max(min(A,B), min(max(A,B), C))
+			const double SmallerAB = FMath::Min(A.X, B.X);
+			const double LargerAB = FMath::Max(A.X, B.X);
+			ResultX = FMath::Max(SmallerAB, FMath::Min(LargerAB, C.X));
+		}
+		return ResultX;
+	}
+
+	/** @brief ルート盒体の AttachParent（貼附先岩体）を静的メッシュコンポーネントとして返す（懸空なら nullptr）。 */
+	UStaticMeshComponent* ResolveAttachRock(AActor* Hold)
+	{
+		USceneComponent* RootComp = Hold ? Hold->GetRootComponent() : nullptr;
+		return RootComp ? Cast<UStaticMeshComponent>(RootComp->GetAttachParent()) : nullptr;
+	}
+
+	/**
+	 * @brief 抓点 1 件分の投影前の世界三角形を集める（読み取りのみ）。
+	 *        bPreferSavedGeometry = true は保存済み裁切面を優先し、false は貼附先岩体を優先する。
+	 *        どちらも得られない場合は空にする。生成面を一度も持たずソースも無い抓点は拒否する。
+	 */
+	void CollectPlanGeometry(AActor* Hold, const bool bPreferSavedGeometry, LeeClimbSurfaceBake::FHoldPlan& OutPlan)
+	{
+		OutPlan.WorldVertices.Reset();
+		OutPlan.bHasGeometry = false;
+		OutPlan.Source.Reset();
+
+		TArray<UProceduralMeshComponent*> SurfaceComps;
+		CollectSurfaceComponents(Hold, SurfaceComps);
+		OutPlan.bHasSurfaceComponent = (SurfaceComps.Num() > 0);
+
+		// 2026.12.05 李奕勋 start
+		//const auto TrySavedGeometry = [Hold, &OutPlan]() -> bool
+		const auto TrySavedGeometry = [Hold, bPreferSavedGeometry, &OutPlan]() -> bool
+		{
+			/** @brief 岩体を再裁切する場合は、旧位置に残った平面を元の岩面として使わない。 */
+			if (!bPreferSavedGeometry && LeeClimbSurfaceBake::FindPlane(Hold))
+			{
+				return false;
+			}
+			// 2026.12.05 李奕勋 end
+			TArray<FVector> SavedVertices;
+			if (!ReadSavedSurfaceTriangles(Hold, SavedVertices))
+			{
+				return false;
+			}
+			OutPlan.WorldVertices = MoveTemp(SavedVertices);
+			OutPlan.bHasGeometry = true;
+			//OutPlan.Source = TEXT("保存済み裁切面");
+			OutPlan.Source = TEXT("已保存的裁切面");
+			return true;
+		};
+
+		const auto TryRockGeometry = [Hold, &OutPlan]() -> bool
+		{
+			UStaticMeshComponent* Rock = ResolveAttachRock(Hold);
+			if (!Rock)
+			{
+				return false;
+			}
+			TArray<FVector> ClippedVertices;
+			FString ClipMessage;
+			if (!LeeClimbSurfaceBake::ClipRockToWorld(Hold, Rock, ClippedVertices, ClipMessage))
+			{
+				// 岩体はあるが裁切できない（メッシュ情報の欠損など）。理由だけ残して次のソースへ
+				OutPlan.Source = ClipMessage;
+				return false;
+			}
+			OutPlan.WorldVertices = MoveTemp(ClippedVertices);
+			OutPlan.bHasGeometry = (OutPlan.WorldVertices.Num() > 0);
+			OutPlan.Source = FString::Printf(TEXT("岩体 %s（%s）：%s"),
+				Rock->GetOwner() ? *Rock->GetOwner()->GetActorLabel() : TEXT("?"),
+				*Rock->GetName(), *ClipMessage);
+			return true;
+		};
+
+		const bool bResolved = bPreferSavedGeometry
+			? (TrySavedGeometry() || TryRockGeometry())
+			: (TryRockGeometry() || TrySavedGeometry());
+		if (bResolved)
+		{
+			return;
+		}
+
+		// どちらのソースも無い。既に生成面を持つ抓点は空結果として確定し、
+		// 生成面を一度も持たない抓点は何も変更しない（拒否）
+		if (OutPlan.Source.IsEmpty())
+		{
+			OutPlan.Source = TEXT("无有效贴附静态网格（抓点悬空或贴附对象不是静态网格岩体）");
+		}
+		OutPlan.Source = FString::Printf(TEXT("%s；无可用源"), *OutPlan.Source);
+		OutPlan.bRejected = !OutPlan.bHasSurfaceComponent;
+	}
+
+	/**
+	 * @brief 抓点の生成面が平面 X に対して既に最新か（読み取りのみ）。
+	 *        生成面は 1 つだけで、PlaneTag と保存値 X を持ち、絶対変換で平面 X 上に置かれ、
+	 *        衝突設定（面あり＝クエリ有効・Climbable Block、面なし＝衝突無効）と盒体の Ignore が揃い、
+	 *        全頂点の局所 X が 0 のときに最新とみなす。岩体との再裁切は行わない。
+	 * @param Hold 対象抓点アクタ。
+	 * @param BoxComp 抓点のルート盒体。
+	 * @param InPlaneX レベルの平面 X（cm）。
+	 * @return 最新なら true。
+	 */
+	bool IsPlaneUpToDate(AActor* Hold, UBoxComponent* BoxComp, const double InPlaneX)
+	{
+		const double Tolerance = LeeClimbSurfaceBake::PlaneXTolerance;
+		if (!BoxComp || BoxComp->GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Ignore)
+		{
+			return false;
+		}
+
+		TArray<UProceduralMeshComponent*> SurfaceComps;
+		CollectSurfaceComponents(Hold, SurfaceComps);
+		if (SurfaceComps.Num() != 1)
+		{
+			return false;
+		}
+
+		UProceduralMeshComponent* Plane = SurfaceComps[0];
+		if (!Plane->IsRegistered() || !Plane->ComponentTags.Contains(LeeClimbSurfaceBake::PlaneTag))
+		{
+			return false;
+		}
+
+		double StoredPlaneX = 0.0;
+		if (!LeeClimbSurfaceBake::GetStoredPlaneX(Hold, StoredPlaneX) || FMath::Abs(StoredPlaneX - InPlaneX) > Tolerance)
+		{
+			return false;
+		}
+
+		if (!Plane->IsUsingAbsoluteLocation() || !Plane->IsUsingAbsoluteRotation() || !Plane->IsUsingAbsoluteScale())
+		{
+			return false;
+		}
+
+		const FTransform PlaneTransform = Plane->GetComponentTransform();
+		if (FMath::Abs(PlaneTransform.GetTranslation().X - InPlaneX) > Tolerance
+			|| !PlaneTransform.GetRotation().Equals(FQuat::Identity, 1.0e-6)
+			|| !PlaneTransform.GetScale3D().Equals(FVector::OneVector, 1.0e-6))
+		{
+			return false;
+		}
+
+		if (Plane->GetNumSections() <= 0)
+		{
+			// 空結果で確定済みの抓点
+			return Plane->GetCollisionEnabled() == ECollisionEnabled::NoCollision;
+		}
+
+		const FProcMeshSection* Section = Plane->GetProcMeshSection(0);
+		if (!Section || Section->ProcVertexBuffer.Num() < 3 || Section->ProcIndexBuffer.Num() < 3)
+		{
+			return false;
+		}
+		if (!Plane->IsQueryCollisionEnabled()
+			|| Plane->GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Block)
+		{
+			return false;
+		}
+		for (const FProcMeshVertex& Vertex : Section->ProcVertexBuffer)
+		{
+			if (FMath::Abs(Vertex.Position.X) > Tolerance)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @brief 自動基準：レベルで最初の平面 X を決めるための「起步抓点」を選ぶ。
+	 *        有効（非空のソース幾何がある）な抓点のうち、出生点前方で最も近いものを選ぶ。
+	 *        並びは 距離 → 高さ Z → 横 Y → オブジェクト名 の順で、同率は 0.01 cm 単位に丸めて解消する。
+	 *        出生点が無い場合、または出生点の前方に有効な抓点が無い場合は、最も低い有効な抓点
+	 *        （同高なら最も −Y、それも同じなら名前順）を使う。
+	 * @param World 対象の編集ワールド。
+	 * @param InPlans ソースを集め済みの抓点計画。
+	 * @return 選んだ抓点のインデックス。有効な抓点が無ければ INDEX_NONE。
+	 */
+	int32 PickAutoBaseHoldIndex(UWorld* World, const TArray<LeeClimbSurfaceBake::FHoldPlan>& InPlans)
+	{
+		struct FCandidate
+		{
+			int32 Index = INDEX_NONE;  //!< InPlans へのインデックス
+			double Key0 = 0.0;         //!< 1 番目のソートキー（前方距離または高さ）
+			double Key1 = 0.0;         //!< 2 番目のソートキー（高さまたは横）
+			double Key2 = 0.0;         //!< 3 番目のソートキー（横）
+			FString Name;              //!< オブジェクト名（最後のタイブレーク）
+		};
+		TArray<FCandidate> Candidates;
+
+		const APlayerStart* PlayerStart = nullptr;
+		for (TActorIterator<APlayerStart> It(World); It; ++It)
+		{
+			if (!It->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject))
+			{
+				PlayerStart = *It;
+				break;
+			}
+		}
+
+		if (PlayerStart)
+		{
+			const FVector StartLocation = PlayerStart->GetActorLocation();
+			const FVector StartForward = PlayerStart->GetActorForwardVector();
+			for (int32 Index = 0; Index < InPlans.Num(); ++Index)
+			{
+				const LeeClimbSurfaceBake::FHoldPlan& Plan = InPlans[Index];
+				if (!Plan.bHasGeometry)
+				{
+					continue;
+				}
+				const FVector ToHold = Plan.BoxCenter - StartLocation;
+				if (FVector::DotProduct(ToHold, StartForward) <= 0.0)
+				{
+					continue;
+				}
+				FCandidate& Candidate = Candidates.AddDefaulted_GetRef();
+				Candidate.Index = Index;
+				Candidate.Key0 = QuantizeKey(ToHold.Size());
+				Candidate.Key1 = QuantizeKey(Plan.BoxCenter.Z);
+				Candidate.Key2 = QuantizeKey(Plan.BoxCenter.Y);
+				Candidate.Name = Plan.Hold.IsValid() ? Plan.Hold->GetName() : Plan.Label;
+			}
+		}
+
+		if (Candidates.Num() == 0)
+		{
+			for (int32 Index = 0; Index < InPlans.Num(); ++Index)
+			{
+				const LeeClimbSurfaceBake::FHoldPlan& Plan = InPlans[Index];
+				if (!Plan.bHasGeometry)
+				{
+					continue;
+				}
+				FCandidate& Candidate = Candidates.AddDefaulted_GetRef();
+				Candidate.Index = Index;
+				Candidate.Key0 = QuantizeKey(Plan.BoxCenter.Z);
+				Candidate.Key1 = QuantizeKey(Plan.BoxCenter.Y);
+				Candidate.Name = Plan.Hold.IsValid() ? Plan.Hold->GetName() : Plan.Label;
+			}
+		}
+
+		if (Candidates.Num() == 0)
+		{
+			return INDEX_NONE;
+		}
+
+		Candidates.Sort([](const FCandidate& A, const FCandidate& B)
+		{
+			if (A.Key0 != B.Key0)
+			{
+				return A.Key0 < B.Key0;
+			}
+			if (A.Key1 != B.Key1)
+			{
+				return A.Key1 < B.Key1;
+			}
+			if (A.Key2 != B.Key2)
+			{
+				return A.Key2 < B.Key2;
+			}
+			return A.Name < B.Name;
+		});
+		return Candidates[0].Index;
+	}
+
+	/**
+	 * @brief 抓点の生成面をすべて空にして衝突を無効化する（平面 X を決められなかった場合の空結果）。
+	 *        平面 X が無いため PlaneTag は書かない。盒体の Climbable は Ignore にする。
+	 */
+	bool ClearHoldSurfaces(AActor* Hold, FString& OutMessage, const FString& InReason)
+	{
+		UBoxComponent* BoxComp = LeeClimbSurfaceBake::GetHoldBox(Hold);
+		if (!BoxComp)
+		{
+			OutMessage = TEXT("烘焙失败：抓点缺少 UBoxComponent 盒体");
+			return false;
+		}
+
+		TArray<UProceduralMeshComponent*> SurfaceComps;
+		CollectSurfaceComponents(Hold, SurfaceComps);
+		for (UProceduralMeshComponent* SurfaceComp : SurfaceComps)
+		{
+			SurfaceComp->Modify();
+			SurfaceComp->ClearAllMeshSections();
+			SurfaceComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		EnsureBoxIgnoresClimbable(*BoxComp);
+
+		OutMessage = FString::Printf(TEXT("烘焙完成：裁切结果为空且无法确定平面 X，已清空旧面（%s）；盒体已改为 Ignore Climbable"), *InReason);
+		return true;
+	}
+
+	/** @brief 平面へ移行できない抓点が旧い Climbable 応答を残していないか確認する。 */
+	bool HasGripCollision(AActor* Hold)
+	{
+		const UBoxComponent* BoxComp = LeeClimbSurfaceBake::GetHoldBox(Hold);
+		if (BoxComp && BoxComp->GetCollisionResponseToChannel(ECC_GameTraceChannel1) != ECR_Ignore)
+		{
+			return true;
+		}
+		TArray<UProceduralMeshComponent*> SurfaceComps;
+		CollectSurfaceComponents(Hold, SurfaceComps);
+		return SurfaceComps.ContainsByPredicate([](UProceduralMeshComponent* SurfaceComp)
+		{
+			return IsQueryableSurface(SurfaceComp);
+		});
+	}
+	// 2026.12.05 李奕勋 end
 }
 
-bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString& OutMessage)
+// 2026.12.05 李奕勋 start
+// 旧 Bake は「裁切」と「コンポーネント書き込み」を 1 関数で行っていた。
+// 2026.12.05 から裁切（読み取り）と投影・書き込みを分離し、この関数は裁切結果を
+// ワールド三角形として返すだけにした。裁切アルゴリズム自体は従来のコードをそのまま使う。
+// 書き込み部分は ProjectToPlane へ移し、旧コードは関数末尾にコメントで残す。
+// 元のコードは消さない
+//bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString& OutMessage)
+bool LeeClimbSurfaceBake::ClipRockToWorld(AActor* Hold, UStaticMeshComponent* Rock, TArray<FVector>& OutWorldVertices, FString& OutMessage)
 {
 	OutMessage.Reset();
+	OutWorldVertices.Reset();
+	// 2026.12.05 李奕勋 end
 
 	if (!IsValid(Hold) || !IsValid(Rock))
 	{
@@ -93,12 +634,16 @@ bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString
 		return false;
 	}
 
+	// 2026.12.05 李奕勋 start
 	// 抓点盒体：优先根组件，退化取首个 UBoxComponent
-	UBoxComponent* BoxComp = Cast<UBoxComponent>(Hold->GetRootComponent());
-	if (!BoxComp)
-	{
-		BoxComp = Hold->FindComponentByClass<UBoxComponent>();
-	}
+	// 盒体の解決は GetHoldBox に集約する（烘焙・移行・検査で同じ解決を使う）。元のコードは消さない
+	//UBoxComponent* BoxComp = Cast<UBoxComponent>(Hold->GetRootComponent());
+	//if (!BoxComp)
+	//{
+	//	BoxComp = Hold->FindComponentByClass<UBoxComponent>();
+	//}
+	UBoxComponent* BoxComp = GetHoldBox(Hold);
+	// 2026.12.05 李奕勋 end
 	if (!BoxComp)
 	{
 		OutMessage = TEXT("烘焙失败：抓点缺少 UBoxComponent 盒体");
@@ -225,71 +770,380 @@ bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString
 		}
 	}
 
-	// 既存の焼き込み面は再利用（重生成）。無ければ新規作成
-	UProceduralMeshComponent* SurfaceComp = Cast<UProceduralMeshComponent>(FindSurface(Hold));
-	const bool bReusedSurface = (SurfaceComp != nullptr);
-
-	if (!SurfaceComp)
+	// 2026.12.05 李奕勋 start
+	// 裁切結果（盒体局所・非スケール座標）をワールド頂点へ変換して返す。
+	// 3 頂点が 1 三角形で、周回方向は盒体外向き（岩面の向き）を保つ。
+	// 平面への投影とコンポーネントへの書き込みは ProjectToPlane が担うため、ここではレベルを変更しない
+	OutWorldVertices.Reserve(Vertices.Num());
+	for (const FVector& LocalVertex : Vertices)
 	{
-		SurfaceComp = NewObject<UProceduralMeshComponent>(Hold, NAME_None, RF_Transactional);
-		SurfaceComp->ComponentTags.AddUnique(SurfaceTag);
-		SurfaceComp->bUseComplexAsSimpleCollision = true;
-		SurfaceComp->SetGenerateOverlapEvents(false);
-		SurfaceComp->SetCollisionObjectType(ECC_WorldStatic);
-		SurfaceComp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		SurfaceComp->SetCollisionResponseToAllChannels(ECR_Ignore);
-		SurfaceComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
-		SurfaceComp->SetVisibility(false);
-		SurfaceComp->SetHiddenInGame(true);
-		SurfaceComp->SetCastShadow(false);
-		SurfaceComp->SetMobility(BoxComp->Mobility);
-		// 頂点は盒体局所座標（InverseTransformPosition の結果）で保持するため、
-		// 面コンポーネントは盒体（ルート）に対して恒等の相対変換とする
-		SurfaceComp->SetupAttachment(BoxComp);
-		SurfaceComp->OnComponentCreated();
-		// AddInstanceComponent の前に Hold を Modify し、undo でインスタンス配列ごと復元できるようにする
-		Hold->Modify();
-		Hold->AddInstanceComponent(SurfaceComp);
-		SurfaceComp->RegisterComponent();
+		OutWorldVertices.Add(BoxWorld.TransformPosition(LocalVertex));
+	}
+
+	OutMessage = FString::Printf(TEXT("岩体裁切：测试三角形 %d，保留三角形 %d、顶点 %d"),
+		TotalTriangleCount, KeptTriangleCount, Vertices.Num());
+	return true;
+}
+
+// 旧 Bake の後半（生成面コンポーネントの作成・盒体局所頂点でのセクション書き込み）。
+// 2026.12.05 から生成面は固定 X の抓握平面へ投影するため、この書き込み経路は使わない。
+// 作成・登録の手順（インスタンスコンポーネント化・トランザクション対応）は ProjectToPlane へ引き継いだ。
+// 元のコードは消さない
+//	// 既存の焼き込み面は再利用（重生成）。無ければ新規作成
+//	UProceduralMeshComponent* SurfaceComp = Cast<UProceduralMeshComponent>(FindSurface(Hold));
+//	const bool bReusedSurface = (SurfaceComp != nullptr);
+//
+//	if (!SurfaceComp)
+//	{
+//		SurfaceComp = NewObject<UProceduralMeshComponent>(Hold, NAME_None, RF_Transactional);
+//		SurfaceComp->ComponentTags.AddUnique(SurfaceTag);
+//		SurfaceComp->bUseComplexAsSimpleCollision = true;
+//		SurfaceComp->SetGenerateOverlapEvents(false);
+//		SurfaceComp->SetCollisionObjectType(ECC_WorldStatic);
+//		SurfaceComp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+//		SurfaceComp->SetCollisionResponseToAllChannels(ECR_Ignore);
+//		SurfaceComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
+//		SurfaceComp->SetVisibility(false);
+//		SurfaceComp->SetHiddenInGame(true);
+//		SurfaceComp->SetCastShadow(false);
+//		SurfaceComp->SetMobility(BoxComp->Mobility);
+//		// 頂点は盒体局所座標（InverseTransformPosition の結果）で保持するため、
+//		// 面コンポーネントは盒体（ルート）に対して恒等の相対変換とする
+//		SurfaceComp->SetupAttachment(BoxComp);
+//		SurfaceComp->OnComponentCreated();
+//		// AddInstanceComponent の前に Hold を Modify し、undo でインスタンス配列ごと復元できるようにする
+//		Hold->Modify();
+//		Hold->AddInstanceComponent(SurfaceComp);
+//		SurfaceComp->RegisterComponent();
+//	}
+//	else
+//	{
+//		SurfaceComp->Modify();
+//		// 再利用時も相対変換を恒等へ戻す（位置・回転・スケールをリセット）
+//		SurfaceComp->SetRelativeTransform(FTransform::Identity);
+//		SurfaceComp->ClearAllMeshSections();
+//	}
+//
+//	// 空裁切：旧面を消して成功扱いで終了（盒体は常に抓握を担わない）
+//	if (Triangles.Num() == 0)
+//	{
+//		SurfaceComp->ClearAllMeshSections();
+//		// 空結果では衝突を無効化し、面の無いコンポーネントが虚のクエリ命中源（PIE 補助輪など）にならないようにする
+//		SurfaceComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+//		BoxComp->Modify();
+//		BoxComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+//		OutMessage = FString::Printf(TEXT("烘焙完成：裁切结果为空，已清空旧面（测试三角形 %d，保留 0）；盒体已改为 Ignore Climbable"),
+//			TotalTriangleCount);
+//		return true;
+//	}
+//
+//	// セクション生成（bEnableCollision = true で複雑衝突データに含まれる。保存対象は UPROPERTY セクション配列）。
+//	// 面がある場合のみクエリ衝突を有効化し、空→非空への再生成時に NoCollision から復帰させる
+//	SurfaceComp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+//	const TArray<FVector2D> EmptyUV0;
+//	const TArray<FColor> EmptyVertexColors;
+//	const TArray<FProcMeshTangent> EmptyTangents;
+//	SurfaceComp->CreateMeshSection(0, Vertices, Triangles, Normals, EmptyUV0, EmptyVertexColors, EmptyTangents, /*bCreateCollision*/ true);
+//
+//	// 盒体は抓握を担わない：Climbable のみ Ignore へ変更（他の衝突設定は変更しない）
+//	BoxComp->Modify();
+//	BoxComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+//
+//	OutMessage = FString::Printf(TEXT("烘焙完成：%s，保留三角形 %d、顶点 %d（测试三角形 %d）；盒体已改为 Ignore Climbable"),
+//		bReusedSurface ? TEXT("已清空旧面并重新生成") : TEXT("新建烧入面"),
+//		KeptTriangleCount, Vertices.Num(), TotalTriangleCount);
+//	return true;
+//}
+// 2026.12.05 李奕勋 end
+
+bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString& OutMessage)
+{
+	// 2026.12.05 李奕勋 start
+	// 正規入口（ApplyHold）もレベルの抓握平面（固定 X）へ投影する。
+	// 保存済みの平面 X があればそれを使い、無ければこの抓点の裁切結果から決める（レベルの最初の抓点）。
+	// 平面 X も裁切結果も無い場合は面を消して掴めなくする（旧岩面へ戻さない）
+	OutMessage.Reset();
+
+	TArray<FVector> WorldVertices;
+	FString ClipMessage;
+	if (!ClipRockToWorld(Hold, Rock, WorldVertices, ClipMessage))
+	{
+		OutMessage = ClipMessage;
+		return false;
+	}
+
+	double PlaneX = 0.0;
+	FString PlaneSource;
+	int32 StoredHoldCount = 0;
+	if (!ResolveLevelPlaneX(Hold->GetWorld(), PlaneX, PlaneSource, StoredHoldCount))
+	{
+		if (WorldVertices.Num() == 0)
+		{
+			return ClearHoldSurfaces(Hold, OutMessage, ClipMessage);
+		}
+		PlaneX = ComputeRepresentativePlaneX(WorldVertices, GetHoldBox(Hold)->GetComponentLocation());
+	}
+
+	if (!ProjectToPlane(Hold, PlaneX, WorldVertices, OutMessage))
+	{
+		return false;
+	}
+	OutMessage = FString::Printf(TEXT("%s / %s"), *ClipMessage, *OutMessage);
+	return true;
+	// 2026.12.05 李奕勋 end
+}
+
+// 2026.12.05 李奕勋 start
+bool LeeClimbSurfaceBake::IsHoldActor(AActor* InActor)
+{
+	if (!InActor || InActor->IsPendingKillPending() || InActor->HasAnyFlags(RF_ArchetypeObject | RF_ClassDefaultObject))
+	{
+		return false;
+	}
+
+	// 1) 実際の抓点クラスであること：BP_ClimbHold の生成クラス（またはそのクラスパス）で判定する。
+	//    BP アセットのロードに失敗しても、インスタンスのクラスパスで判定できる。
+	const FString ClassPath = InActor->GetClass()->GetPathName();
+	if (!ClassPath.StartsWith(LeeMapEditor::HoldClassPathPrefix))
+	{
+		return false;
+	}
+
+	// 2) 盒体コンポーネントを持つこと（TriggerBox 由来の実配置盒体）。
+	return Cast<UBoxComponent>(InActor->GetRootComponent()) != nullptr;
+}
+
+UBoxComponent* LeeClimbSurfaceBake::GetHoldBox(AActor* Hold)
+{
+	if (!IsValid(Hold))
+	{
+		return nullptr;
+	}
+	UBoxComponent* BoxComp = Cast<UBoxComponent>(Hold->GetRootComponent());
+	if (!BoxComp)
+	{
+		BoxComp = Hold->FindComponentByClass<UBoxComponent>();
+	}
+	return BoxComp;
+}
+
+bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, const TArray<FVector>& InWorldVertices, FString& OutMessage)
+{
+	OutMessage.Reset();
+
+	if (!IsValid(Hold) || !FMath::IsFinite(InPlaneX))
+	{
+		OutMessage = TEXT("烘焙失败：Hold 参数为空 / 已销毁，或平面 X 无效");
+		return false;
+	}
+
+	const UWorld* HoldWorld = Hold->GetWorld();
+	if (!HoldWorld || HoldWorld->IsGameWorld())
+	{
+		OutMessage = TEXT("烘焙失败：只能在编辑器关卡中执行（PIE / 游戏世界禁止）");
+		return false;
+	}
+
+	UBoxComponent* BoxComp = GetHoldBox(Hold);
+	if (!BoxComp)
+	{
+		OutMessage = TEXT("烘焙失败：抓点缺少 UBoxComponent 盒体");
+		return false;
+	}
+
+	// YZ 平面へ潰れたときの退化判定（投影後の 2 倍面積の二乗、cm^4）。裁切時の MinAreaSq と同じ閾値。
+	constexpr double MinProjectedAreaSq = 1.0e-10;
+
+	// 第 1 パス：退化の除外と、投影範囲の YZ 包囲箱を求める。
+	// NormalX は UE 正面向き規約と同じ外積 (C-A)×(B-A) の X 成分で、負なら外向き法線が世界 -X。
+	const FVector BoxCenter = BoxComp->GetComponentLocation();
+	double MinY = BoxCenter.Y;
+	double MaxY = BoxCenter.Y;
+	double MinZ = BoxCenter.Z;
+	double MaxZ = BoxCenter.Z;
+	int32 SourceTriangleCount = 0;
+	int32 DegenerateTriangleCount = 0;
+	for (int32 Base = 0; Base + 2 < InWorldVertices.Num(); Base += 3)
+	{
+		++SourceTriangleCount;
+		const FVector& A = InWorldVertices[Base];
+		const FVector& B = InWorldVertices[Base + 1];
+		const FVector& C = InWorldVertices[Base + 2];
+		const double NormalX = (C.Y - A.Y) * (B.Z - A.Z) - (C.Z - A.Z) * (B.Y - A.Y);
+		if (NormalX * NormalX < MinProjectedAreaSq)
+		{
+			++DegenerateTriangleCount;
+			continue;
+		}
+		MinY = FMath::Min(MinY, FMath::Min(A.Y, FMath::Min(B.Y, C.Y)));
+		MaxY = FMath::Max(MaxY, FMath::Max(A.Y, FMath::Max(B.Y, C.Y)));
+		MinZ = FMath::Min(MinZ, FMath::Min(A.Z, FMath::Min(B.Z, C.Z)));
+		MaxZ = FMath::Max(MaxZ, FMath::Max(A.Z, FMath::Max(B.Z, C.Z)));
+	}
+
+	// 投影範囲の中心（Y/Z）をコンポーネント原点にする。頂点の局所座標が小さくなり、
+	// ワールドの大きな座標を頂点へ書かない（局所 X は常に 0）
+	const double OriginY = (MinY + MaxY) * 0.5;
+	const double OriginZ = (MinZ + MaxZ) * 0.5;
+
+	// 第 2 パス：頂点を書き出す。Y/Z は裁切済み三角形の値をそのまま使い、X だけを平面 X へ置き換える。
+	// 外向きが +X になる三角形は B と C を入れ替えて、すべての外向き法線を世界 -X へ揃える。
+	TArray<FVector> Vertices;
+	TArray<int32> Triangles;
+	TArray<FVector> Normals;
+	int32 KeptTriangleCount = 0;
+	for (int32 Base = 0; Base + 2 < InWorldVertices.Num(); Base += 3)
+	{
+		const FVector& A = InWorldVertices[Base];
+		const FVector& B = InWorldVertices[Base + 1];
+		const FVector& C = InWorldVertices[Base + 2];
+		const double NormalX = (C.Y - A.Y) * (B.Z - A.Z) - (C.Z - A.Z) * (B.Y - A.Y);
+		if (NormalX * NormalX < MinProjectedAreaSq)
+		{
+			continue;
+		}
+
+		const FVector LocalA(0.0, A.Y - OriginY, A.Z - OriginZ);
+		const FVector LocalB(0.0, B.Y - OriginY, B.Z - OriginZ);
+		const FVector LocalC(0.0, C.Y - OriginY, C.Z - OriginZ);
+
+		const int32 BaseIndex = Vertices.Num();
+		if (NormalX > 0.0)
+		{
+			Vertices.Add(LocalA);
+			Vertices.Add(LocalC);
+			Vertices.Add(LocalB);
+		}
+		else
+		{
+			Vertices.Add(LocalA);
+			Vertices.Add(LocalB);
+			Vertices.Add(LocalC);
+		}
+		for (int32 CornerIdx = 0; CornerIdx < 3; ++CornerIdx)
+		{
+			Normals.Add(FVector(-1.0, 0.0, 0.0));
+		}
+		Triangles.Add(BaseIndex);
+		Triangles.Add(BaseIndex + 1);
+		Triangles.Add(BaseIndex + 2);
+		++KeptTriangleCount;
+	}
+
+	// 生成面は 1 抓点 1 コンポーネント。既存の最初のものを再利用し、余分な生成面（通常は無い）は空にして掴めなくする。
+	TArray<UProceduralMeshComponent*> SurfaceComps;
+	CollectSurfaceComponents(Hold, SurfaceComps);
+	UProceduralMeshComponent* TargetComp = nullptr;
+	if (SurfaceComps.Num() > 0)
+	{
+		TargetComp = SurfaceComps[0];
+		TargetComp->Modify();
+		TargetComp->ClearAllMeshSections();
+		for (int32 Index = 1; Index < SurfaceComps.Num(); ++Index)
+		{
+			SurfaceComps[Index]->Modify();
+			SurfaceComps[Index]->ClearAllMeshSections();
+			SurfaceComps[Index]->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
 	}
 	else
 	{
-		SurfaceComp->Modify();
-		// 再利用時も相対変換を恒等へ戻す（位置・回転・スケールをリセット）
-		SurfaceComp->SetRelativeTransform(FTransform::Identity);
-		SurfaceComp->ClearAllMeshSections();
+		TargetComp = CreateSurfaceComponent(*Hold, *BoxComp);
 	}
 
-	// 空裁切：旧面を消して成功扱いで終了（盒体は常に抓握を担わない）
+	// 絶対変換で平面へ置く。盒体や岩体の姿勢（回転・スケール）を引き継がないため、
+	// 平面の世界軸と X は岩面選区の向きに左右されない
+	EnsureAbsoluteTransform(*TargetComp);
+	UpdatePlaneTags(*TargetComp, InPlaneX);
+	TargetComp->SetWorldTransform(FTransform(FQuat::Identity, FVector(InPlaneX, OriginY, OriginZ), FVector::OneVector));
+
+	// 空結果：面を消して衝突を無効化する（旧岩面を掴める状態へ戻さない）。
+	// 平面 X はタグへ保存するので、次回はソースができたとき同じ X へ投影できる
 	if (Triangles.Num() == 0)
 	{
-		SurfaceComp->ClearAllMeshSections();
-		// 空結果では衝突を無効化し、面の無いコンポーネントが虚のクエリ命中源（PIE 補助輪など）にならないようにする
-		SurfaceComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		BoxComp->Modify();
-		BoxComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
-		OutMessage = FString::Printf(TEXT("烘焙完成：裁切结果为空，已清空旧面（测试三角形 %d，保留 0）；盒体已改为 Ignore Climbable"),
-			TotalTriangleCount);
+		TargetComp->ClearAllMeshSections();
+		TargetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		EnsureBoxIgnoresClimbable(*BoxComp);
+		OutMessage = FString::Printf(TEXT("烘焙完成：平面 X = %.2f 处源三角形 %d 均为空或退化，已清空旧面；盒体已改为 Ignore Climbable"),
+			InPlaneX, SourceTriangleCount);
 		return true;
 	}
 
-	// セクション生成（bEnableCollision = true で複雑衝突データに含まれる。保存対象は UPROPERTY セクション配列）。
-	// 面がある場合のみクエリ衝突を有効化し、空→非空への再生成時に NoCollision から復帰させる
-	SurfaceComp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	// セクション生成（bCreateCollision = true で複雑衝突データに含まれる。保存対象は UPROPERTY セクション配列）。
+	// 空結果から戻ったときのために Query Only へ明示的に復帰させる
+	TargetComp->SetCollisionResponseToAllChannels(ECR_Ignore);
+	TargetComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
+	TargetComp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	const TArray<FVector2D> EmptyUV0;
 	const TArray<FColor> EmptyVertexColors;
 	const TArray<FProcMeshTangent> EmptyTangents;
-	SurfaceComp->CreateMeshSection(0, Vertices, Triangles, Normals, EmptyUV0, EmptyVertexColors, EmptyTangents, /*bCreateCollision*/ true);
+	TargetComp->CreateMeshSection(0, Vertices, Triangles, Normals, EmptyUV0, EmptyVertexColors, EmptyTangents, /*bCreateCollision*/ true);
 
 	// 盒体は抓握を担わない：Climbable のみ Ignore へ変更（他の衝突設定は変更しない）
-	BoxComp->Modify();
-	BoxComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+	EnsureBoxIgnoresClimbable(*BoxComp);
 
-	OutMessage = FString::Printf(TEXT("烘焙完成：%s，保留三角形 %d、顶点 %d（测试三角形 %d）；盒体已改为 Ignore Climbable"),
-		bReusedSurface ? TEXT("已清空旧面并重新生成") : TEXT("新建烧入面"),
-		KeptTriangleCount, Vertices.Num(), TotalTriangleCount);
+	//OutMessage = FString::Printf(TEXT("烘焙完成：平面 X = %.2f，保留三角形 %d、顶点 %d（源三角形 %d，YZ 投影退化 %d）；外向き法線は世界 -X，盒体已改为 Ignore Climbable"),
+	OutMessage = FString::Printf(TEXT("烘焙完成：平面 X = %.2f，保留三角形 %d、顶点 %d（源三角形 %d，YZ 投影退化 %d），外法线为世界 -X，盒体忽略 Climbable"),
+		InPlaneX, KeptTriangleCount, Vertices.Num(), SourceTriangleCount, DegenerateTriangleCount);
 	return true;
 }
+
+bool LeeClimbSurfaceBake::BakeToLevelPlane(AActor* Hold, const bool bPreferSavedGeometry, FString& OutMessage)
+{
+	OutMessage.Reset();
+
+	if (!IsValid(Hold))
+	{
+		OutMessage = TEXT("烘焙失败：Hold 参数为空 / 已销毁");
+		return false;
+	}
+
+	const UWorld* HoldWorld = Hold->GetWorld();
+	if (!HoldWorld || HoldWorld->IsGameWorld())
+	{
+		OutMessage = TEXT("烘焙失败：只能在编辑器关卡中执行（PIE / 游戏世界禁止）");
+		return false;
+	}
+
+	UBoxComponent* BoxComp = GetHoldBox(Hold);
+	if (!BoxComp)
+	{
+		OutMessage = TEXT("烘焙失败：抓点缺少 UBoxComponent 盒体");
+		return false;
+	}
+
+	FHoldPlan Plan;
+	Plan.Hold = Hold;
+	Plan.Label = Hold->GetActorLabel();
+	Plan.BoxCenter = BoxComp->GetComponentLocation();
+	CollectPlanGeometry(Hold, bPreferSavedGeometry, Plan);
+
+	// 平面 X はレベル内の抓点に保存済みの値（この抓点自身を含む）を優先する。
+	// 無ければこの抓点のソースから決める（レベルの最初の抓点）
+	double PlaneX = 0.0;
+	FString PlaneSource;
+	int32 StoredHoldCount = 0;
+	// 2026.12.05 李奕勋 start
+	//if (!ResolveLevelPlaneX(HoldWorld, PlaneX, PlaneSource, StoredHoldCount))
+	if (!ResolveLevelPlaneX(Hold->GetWorld(), PlaneX, PlaneSource, StoredHoldCount))
+	// 2026.12.05 李奕勋 end
+	{
+		if (!Plan.bHasGeometry)
+		{
+			// 平面 X もソースも無い：面を消して掴めなくする
+			return ClearHoldSurfaces(Hold, OutMessage, Plan.Source);
+		}
+		PlaneX = ComputeRepresentativePlaneX(Plan.WorldVertices, Plan.BoxCenter);
+	}
+
+	if (!ProjectToPlane(Hold, PlaneX, Plan.WorldVertices, OutMessage))
+	{
+		return false;
+	}
+	OutMessage = FString::Printf(TEXT("%s / %s"), *Plan.Source, *OutMessage);
+	return true;
+}
+// 2026.12.05 李奕勋 end
 
 UPrimitiveComponent* LeeClimbSurfaceBake::FindSurface(AActor* Hold)
 {
@@ -309,3 +1163,259 @@ UPrimitiveComponent* LeeClimbSurfaceBake::FindSurface(AActor* Hold)
 	}
 	return nullptr;
 }
+
+// 2026.12.05 李奕勋 start
+bool LeeClimbSurfaceBake::FMigrationPlan::NeedsChanges() const
+{
+	//if (!bValid || !bPlaneXResolved)
+	if (!bValid)
+	{
+		return false;
+	}
+	for (const FHoldPlan& Plan : Holds)
+	{
+		//if (!Plan.bRejected)
+		if ((bPlaneXResolved && !Plan.bRejected) || HasGripCollision(Plan.Hold.Get()))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool LeeClimbSurfaceBake::BuildLevelPlan(UWorld* World, const bool bForceRebakeAll, const bool bPreferSavedGeometry, FMigrationPlan& OutPlan)
+{
+	OutPlan = FMigrationPlan();
+	if (!World || !World->IsEditorWorld())
+	{
+		return false;
+	}
+	OutPlan.bValid = true;
+
+	ULevel* Level = World->GetCurrentLevel();
+	if (!Level)
+	{
+		return true;
+	}
+
+	// 1) 抓点に保存済みの平面 X から、レベルの平面 X の候補を探す
+	double StoredPlaneX = 0.0;
+	FString StoredSource;
+	int32 StoredHoldCount = 0;
+	const bool bStoredResolved = ResolveLevelPlaneX(World, StoredPlaneX, StoredSource, StoredHoldCount);
+
+	// 2) 抓点ごとに、平面が最新でないものだけソースを集める（読み取りのみ）
+	for (AActor* Actor : Level->Actors)
+	{
+		if (!IsHoldActor(Actor))
+		{
+			continue;
+		}
+		UBoxComponent* BoxComp = GetHoldBox(Actor);
+		if (!BoxComp)
+		{
+			continue;
+		}
+
+		if (!bForceRebakeAll && bStoredResolved && IsPlaneUpToDate(Actor, BoxComp, StoredPlaneX))
+		{
+			++OutPlan.UpToDateCount;
+			continue;
+		}
+
+		FHoldPlan Plan;
+		Plan.Hold = Actor;
+		Plan.Label = Actor->GetActorLabel();
+		Plan.BoxCenter = BoxComp->GetComponentLocation();
+		CollectPlanGeometry(Actor, bPreferSavedGeometry, Plan);
+		OutPlan.Holds.Add(MoveTemp(Plan));
+	}
+
+	// 3) 保存済みの値が無ければ自動基準で決める
+	if (bStoredResolved)
+	{
+		OutPlan.bPlaneXResolved = true;
+		OutPlan.PlaneX = StoredPlaneX;
+		OutPlan.PlaneSource = StoredSource;
+	}
+	else
+	{
+		const int32 StartIndex = PickAutoBaseHoldIndex(World, OutPlan.Holds);
+		if (StartIndex != INDEX_NONE)
+		{
+			const FHoldPlan& StartPlan = OutPlan.Holds[StartIndex];
+			OutPlan.bPlaneXResolved = true;
+			OutPlan.PlaneX = ComputeRepresentativePlaneX(StartPlan.WorldVertices, StartPlan.BoxCenter);
+			OutPlan.PlaneSource = FString::Printf(TEXT("自动基准：%s（起步抓点中心最近的岩面）"), *StartPlan.Label);
+		}
+	}
+	return true;
+}
+
+bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEditor::FLeeGripPlaneMigrateResult& OutResult)
+{
+	OutResult = LeeMapEditor::FLeeGripPlaneMigrateResult();
+	OutResult.bPlaneXResolved = InPlan.bPlaneXResolved;
+	OutResult.PlaneX = InPlan.PlaneX;
+	OutResult.PlaneSource = InPlan.PlaneSource;
+	OutResult.SkippedCount = InPlan.UpToDateCount;
+	//if (!InPlan.bValid || !InPlan.bPlaneXResolved)
+	if (!InPlan.bValid)
+	{
+		return false;
+	}
+
+	for (const FHoldPlan& Plan : InPlan.Holds)
+	{
+		LeeMapEditor::FLeeGripPlaneMigrateItem& Item = OutResult.Items.AddDefaulted_GetRef();
+		Item.Hold = Plan.Hold;
+		Item.Label = Plan.Label;
+
+		AActor* Hold = Plan.Hold.Get();
+		//if (Plan.bRejected || !IsValid(Hold))
+		if (!IsValid(Hold))
+		{
+			++OutResult.FailedCount;
+			Item.Message = Plan.Source;
+			continue;
+		}
+		if (Plan.bRejected || !InPlan.bPlaneXResolved)
+		{
+			++OutResult.FailedCount;
+			Item.Message = Plan.Source;
+			if (HasGripCollision(Hold) && ClearHoldSurfaces(Hold, Item.Message, Plan.Source))
+			{
+				Item.bChanged = true;
+				++OutResult.ChangedCount;
+			}
+			continue;
+		}
+
+		FString Message;
+		if (ProjectToPlane(Hold, InPlan.PlaneX, Plan.WorldVertices, Message))
+		{
+			Item.bOk = true;
+			Item.bChanged = true;
+			++OutResult.ChangedCount;
+			Item.Message = FString::Printf(TEXT("%s / %s"), *Plan.Source, *Message);
+		}
+		else
+		{
+			++OutResult.FailedCount;
+			Item.Message = Message;
+		}
+	}
+	return true;
+}
+
+bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
+{
+	OutPlaneX = 0.0;
+	OutSource.Reset();
+	OutHoldCount = 0;
+
+	ULevel* Level = World ? World->GetCurrentLevel() : nullptr;
+	if (!Level)
+	{
+		return false;
+	}
+
+	struct FPlaneXEntry
+	{
+		double PlaneX = 0.0; //!< 平面 X（cm）
+		int32 Count = 0;     //!< この値を保存している抓点数
+	};
+	TArray<FPlaneXEntry> Entries;
+	int32 StoredHoldCount = 0;
+	for (AActor* Actor : Level->Actors)
+	{
+		if (!IsHoldActor(Actor))
+		{
+			continue;
+		}
+		double StoredPlaneX = 0.0;
+		if (!GetStoredPlaneX(Actor, StoredPlaneX))
+		{
+			continue;
+		}
+		++StoredHoldCount;
+
+		bool bMerged = false;
+		for (FPlaneXEntry& Entry : Entries)
+		{
+			if (FMath::Abs(Entry.PlaneX - StoredPlaneX) <= PlaneXTolerance)
+			{
+				++Entry.Count;
+				bMerged = true;
+				break;
+			}
+		}
+		if (!bMerged)
+		{
+			FPlaneXEntry& NewEntry = Entries.AddDefaulted_GetRef();
+			NewEntry.PlaneX = StoredPlaneX;
+			NewEntry.Count = 1;
+		}
+	}
+
+	if (Entries.Num() == 0)
+	{
+		return false;
+	}
+
+	// 最も多くの抓点が共有する値。同数なら値が小さい方（結果が決定的に定まる）
+	const FPlaneXEntry* BestEntry = &Entries[0];
+	for (const FPlaneXEntry& Entry : Entries)
+	{
+		if (Entry.Count > BestEntry->Count
+			|| (Entry.Count == BestEntry->Count && Entry.PlaneX < BestEntry->PlaneX))
+		{
+			BestEntry = &Entry;
+		}
+	}
+
+	OutPlaneX = BestEntry->PlaneX;
+	OutHoldCount = StoredHoldCount;
+	OutSource = FString::Printf(TEXT("已保存抓点（%d / %d 个抓点共用，X = %.2f cm）"), BestEntry->Count, StoredHoldCount, OutPlaneX);
+	return true;
+}
+
+bool LeeClimbSurfaceBake::GetStoredPlaneX(AActor* Hold, double& OutPlaneX)
+{
+	OutPlaneX = 0.0;
+	UProceduralMeshComponent* Plane = FindPlane(Hold);
+	if (!Plane)
+	{
+		return false;
+	}
+	for (const FName& Tag : Plane->ComponentTags)
+	{
+		if (ParsePlaneXTag(Tag, OutPlaneX))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+UProceduralMeshComponent* LeeClimbSurfaceBake::FindPlane(AActor* Hold)
+{
+	TArray<UProceduralMeshComponent*> SurfaceComps;
+	CollectSurfaceComponents(Hold, SurfaceComps);
+	for (UProceduralMeshComponent* SurfaceComp : SurfaceComps)
+	{
+		if (SurfaceComp->ComponentTags.Contains(PlaneTag))
+		{
+			return SurfaceComp;
+		}
+	}
+	return nullptr;
+}
+
+bool LeeClimbSurfaceBake::ReadPlaneWorldTriangles(AActor* Hold, TArray<FVector>& OutWorldVertices)
+{
+	OutWorldVertices.Reset();
+	UProceduralMeshComponent* Plane = FindPlane(Hold);
+	return IsQueryableSurface(Plane) && ReadSectionWorldTriangles(Plane, OutWorldVertices);
+}
+// 2026.12.05 李奕勋 end

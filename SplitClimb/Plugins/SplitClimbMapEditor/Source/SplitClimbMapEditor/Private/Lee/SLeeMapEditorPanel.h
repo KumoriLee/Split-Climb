@@ -98,14 +98,21 @@ private:
 	void HandleRowReferenceToggled(ECheckBoxState NewState, FLeeHoldListRowPtr InRow);
 	TSharedRef<ITableRow> OnGenerateHoldRow(FLeeHoldListRowPtr InRow, const TSharedRef<STableViewBase>& OwnerTable);
 	// 2026.12.01 李奕勋 start
-	/** @brief 路線抓握平面機能の ON/OFF を切り替える。 */
-	void HandleRoutePlaneEnabledToggled(ECheckBoxState NewState);
+	// 2026.12.05 李奕勋 start
+	// 「設基准」「清除基准」は廃止した。平面 X はレベル内の抓点に保存済みの値から自動で決まる。
+	// パネルが持つのは表示スイッチだけ。元のコードは消さない
+	///** @brief 路線抓握平面機能の ON/OFF を切り替える。 */
+	//void HandleRoutePlaneEnabledToggled(ECheckBoxState NewState);
+	//
+	///** @brief 基準を解除する（機能の ON/OFF は保持）。 */
+	//FReply HandleClearRoutePlaneBase();
+	//
+	///** @brief 抓点リスト行の「設基准」ボタン。その抓点を基準元に設定する。 */
+	//FReply HandleSetRoutePlaneBaseClicked(FLeeHoldListRowPtr InRow);
 
-	/** @brief 基準を解除する（機能の ON/OFF は保持）。 */
-	FReply HandleClearRoutePlaneBase();
-
-	/** @brief 抓点リスト行の「設基准」ボタン。その抓点を基準元に設定する。 */
-	FReply HandleSetRoutePlaneBaseClicked(FLeeHoldListRowPtr InRow);
+	/** @brief 抓握平面（固定 X 平面）のグリッドとラインの表示 ON/OFF を切り替える（既定 ON・表示専用）。 */
+	void HandleGripPlaneVisibleToggled(ECheckBoxState NewState);
+	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
 
 	/** @brief 共有ツール実体。 */
@@ -136,8 +143,14 @@ private:
 	TSharedPtr<STextBlock> RefModeComboText;    //!< 参照モードの選択表示
 	TSharedPtr<STextBlock> CheckModeComboText;  //!< 検査モードの選択表示
 	// 2026.12.01 李奕勋 start
-	TSharedPtr<SCheckBox> RoutePlaneCheckBox;   //!< 路線抓握平面の有効チェック
-	TSharedPtr<STextBlock> RoutePlaneText;      //!< 路線抓握平面の状態表示（基準元・基準 X）
+	// 2026.12.05 李奕勋 start
+	// 名称は従来のまま。路線抓握平面の「启用／基準」から、抓握平面（固定 X 平面）の「表示／平面 X」へ意味を変えた。
+	// 元のコードは消さない
+	//TSharedPtr<SCheckBox> RoutePlaneCheckBox;   //!< 路線抓握平面の有効チェック
+	//TSharedPtr<STextBlock> RoutePlaneText;      //!< 路線抓握平面の状態表示（基準元・基準 X）
+	TSharedPtr<SCheckBox> RoutePlaneCheckBox;   //!< 抓握平面プレビューの表示チェック（既定 ON・表示専用）
+	TSharedPtr<STextBlock> RoutePlaneText;      //!< 抓握平面の状態表示（平面 X とその由来）
+	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
 	TSharedPtr<SListView<FLeeHoldListRowPtr>> HoldListView; //!< 抓点リスト
 	TArray<FLeeHoldListRowPtr> HoldRows;        //!< 抓点リストの行データ
