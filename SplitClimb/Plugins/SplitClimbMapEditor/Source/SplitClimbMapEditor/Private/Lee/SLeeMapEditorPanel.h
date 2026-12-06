@@ -4,6 +4,10 @@
 #include "Types/SlateEnums.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/Input/SCheckBox.h"
+// 2026.12.05 李奕勋 start
+#include "Widgets/Input/SComboButton.h"
+#include "Widgets/Input/SNumericEntryBox.h"
+// 2026.12.05 李奕勋 end
 #include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Views/SListView.h"
 
@@ -119,6 +123,29 @@ private:
 	// 2026.12.01 李奕勋 end
 
 	// 2026.12.05 李奕勋 start
+	/** @brief 抓握区块コンボのメニュー内容。展開するたびに GetGripBlocks で作り直す。 */
+	TSharedRef<SWidget> MakeGripBlockMenu();
+
+	/** @brief 区块メニューの項目選択。アクティブ区块を切り替える。 */
+	void HandleGripBlockSelected(FGuid InId);
+
+	/** @brief 「从选中抓点创建区块」ボタン。選択中の抓点から新しい区块を作る。 */
+	FReply HandleCreateGripBlockClicked();
+
+	/** @brief 「将选中抓点转入当前区块」ボタン。選択中の抓点を現在の区块へ移す。 */
+	FReply HandleMoveHoldsToBlockClicked();
+
+	/** @brief 世界 X（cm）の確定入力。コミット時のみツールへ渡す（スライダーは使わない）。 */
+	void HandleGripPlaneDepthCommitted(double InValue, ETextCommit::Type InCommitType);
+
+	/** @brief アクティブ区块の平面 X。確定していない区块のときは無効値を返す。 */
+	TOptional<double> GetGripPlaneDepthValue() const;
+
+	/** @brief 有効な明示区块（平面 X が確定済み）のときだけ入力を有効化する。 */
+	bool IsGripPlaneDepthEnabled() const;
+	// 2026.12.05 李奕勋 end
+
+	// 2026.12.05 李奕勋 start
 	/**
 	 * @brief 装飾モデルのアセット選択が変更されたときのハンドラ。
 	 * @param InAssetData 選択されたアセット情報
@@ -175,6 +202,14 @@ private:
 	TSharedPtr<STextBlock> RoutePlaneText;      //!< 抓握平面の状態表示（平面 X とその由来）
 	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
+
+	// 2026.12.05 李奕勋 start
+	TSharedPtr<SComboButton> GripBlockCombo;                  //!< 抓握区块の選択コンボボタン
+	TSharedPtr<STextBlock> GripBlockComboText;                //!< コンボボタンの表示名（アクティブ区块名）
+	TSharedPtr<SNumericEntryBox<double>> GripPlaneDepthEntry; //!< 抓握平面の世界 X（cm）入力
+	TSharedPtr<STextBlock> GripBlockFeedbackText;             //!< 区块操作の結果フィードバック表示
+	// 2026.12.05 李奕勋 end
+
 	TSharedPtr<SListView<FLeeHoldListRowPtr>> HoldListView; //!< 抓点リスト
 	TArray<FLeeHoldListRowPtr> HoldRows;        //!< 抓点リストの行データ
 	TArray<FLeeRockEntryPtr> RockOptions;       //!< 原生配置オプション

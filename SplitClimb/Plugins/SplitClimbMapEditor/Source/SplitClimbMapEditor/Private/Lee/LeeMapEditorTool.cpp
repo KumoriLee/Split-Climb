@@ -33,6 +33,15 @@
 #include "Components/StaticMeshComponent.h"
 #include "Editor.h"
 #include "EditorModeManager.h"
+// 2026.12.05 李奕勋 start
+// 抓握区块マーカー（ATargetPoint）・アクタ選択の取得に使う
+//（EditorUndoClient.h は継承のためヘッダ側へ移動。エディタワールドは既存の Editor.h から取得）
+//#include "EditorUndoClient.h"
+#include "Engine/Selection.h"
+#include "Engine/TargetPoint.h"
+// UE 5.9 に Engine/WorldContext.h は存在しない（元のコードは消さない）
+//#include "Engine/WorldContext.h"
+// 2026.12.05 李奕勋 end
 #include "EditorViewportClient.h"
 #include "Engine/Blueprint.h"
 #include "Engine/Canvas.h"
@@ -202,22 +211,69 @@ namespace
 	/** @brief 平面クエリ 1 本の最初の命中の分類。 */
 	enum class ELeeGripPlaneHitKind : uint8
 	{
-		Miss,      //!< 無命中
-		Self,      //!< 対象抓点自身の平面
-		SamePlane, //!< 同じ X の他の抓点の平面（選区の重なりは正常）
-		Other      //!< 平面ではないもの、または X の異なる面（未移行の旧岩面など）
+		Miss,       //!< 無命中
+		Self,       //!< 対象抓点自身の平面
+		SamePlane,  //!< 同じ X の他の抓点の平面（選区の重なりは正常）
+		OtherBlock, //!< 同じ X でも所属区块が異なる生成面（有效な目標区块の命中とは数えない）
+		Other       //!< 平面ではないもの、または X の異なる面（未移行の旧岩面など）
 	};
+
+	// 2026.12.05 李奕勋 start
+	//（区块比較と表示の追加のため旧実装を退避。元のコードは消さない）
+	//ELeeGripPlaneHitKind ClassifyGripPlaneHit(const FHitResult& InHit, const UProceduralMeshComponent* InSelfPlane, const double InPlaneX)
+	//{
+	//	const UPrimitiveComponent* HitComp = InHit.GetComponent();
+	//	if (!InHit.bBlockingHit || !HitComp)
+	//	{
+	//		return ELeeGripPlaneHitKind::Miss;
+	//	}
+	//	const UProceduralMeshComponent* HitProcMesh = Cast<UProceduralMeshComponent>(HitComp);
+	//	if (!HitProcMesh || !HitProcMesh->ComponentTags.Contains(LeeClimbSurfaceBake::SurfaceTag))
+	//	{
+	//		return ELeeGripPlaneHitKind::Other;
+	//	}
+	//	if (FMath::Abs(InHit.ImpactPoint.X - InPlaneX) > LeeClimbSurfaceBake::PlaneXTolerance)
+	//	{
+	//		return ELeeGripPlaneHitKind::Other;
+	//	}
+	//	return (HitProcMesh == InSelfPlane) ? ELeeGripPlaneHitKind::Self : ELeeGripPlaneHitKind::SamePlane;
+	//}
+	//
+	///** @brief 平面クエリの最初の命中を表示用の文字列へまとめる（分類・アクタ・コンポーネント・命中点 X）。 */
+	//FString DescribeGripPlaneHit(const FHitResult& InHit, const ELeeGripPlaneHitKind InKind)
+	//{
+	//	switch (InKind)
+	//	{
+	//		case ELeeGripPlaneHitKind::Miss:
+	//			return FString(TEXT("无命中"));
+	//		case ELeeGripPlaneHitKind::Self:
+	//			return FString(TEXT("自身平面"));
+	//		case ELeeGripPlaneHitKind::SamePlane:
+	//			return FString::Printf(TEXT("同平面其他抓点 %s / %s"),
+	//				InHit.GetActor() ? *InHit.GetActor()->GetActorLabel() : TEXT("?"),
+	//				InHit.GetComponent() ? *InHit.GetComponent()->GetName() : TEXT("?"));
+	//		default:
+	//			return FString::Printf(TEXT("%s / %s（命中点 X = %.2f）"),
+	//				InHit.GetActor() ? *InHit.GetActor()->GetActorLabel() : TEXT("?"),
+	//				InHit.GetComponent() ? *InHit.GetComponent()->GetName() : TEXT("?"),
+	//				InHit.ImpactPoint.X);
+	//	}
+	//}
+	// 2026.12.05 李奕勋 end
 
 	/**
 	 * @brief 平面クエリの最初の命中を分類する。
-	 *        生成面（SurfaceTag 付き）で、かつ命中点の X が平面 X と一致するものだけを抓握平面とみなす。
-	 *        平面はレベルで共通するため、隣の抓点の平面に当たっても同じ X なら掴める領域として扱う。
+	 *        X 一致（bOnTargetX）を先に計算して使い回す。自身の面は X が一致するときだけ Self。
+	 *        投影済み平面（PlaneTag 付き）の他抓点面は、所属区块（ReadHoldBlockId）が
+	 *        目標と異なれば X の一致に関係なく OtherBlock（別区块への先当たりを誤統計しない）。
+	 *        同じ区块または PlaneTag 無しの面は従来どおり X の一致で SamePlane／Other を分ける。
 	 * @param InHit クエリ結果。
 	 * @param InSelfPlane 対象抓点自身の平面コンポーネント（無ければ nullptr）。
-	 * @param InPlaneX レベルの平面 X（cm）。
+	 * @param InPlaneX 対象抓点の平面 X（cm）。
+	 * @param InTargetBlockId 対象抓点の所属区块（空＝既定／無タグ）。
 	 * @return 命中の分類。
 	 */
-	ELeeGripPlaneHitKind ClassifyGripPlaneHit(const FHitResult& InHit, const UProceduralMeshComponent* InSelfPlane, const double InPlaneX)
+	ELeeGripPlaneHitKind ClassifyGripPlaneHit(const FHitResult& InHit, const UProceduralMeshComponent* InSelfPlane, const double InPlaneX, const TOptional<FGuid>& InTargetBlockId)
 	{
 		const UPrimitiveComponent* HitComp = InHit.GetComponent();
 		if (!InHit.bBlockingHit || !HitComp)
@@ -229,15 +285,44 @@ namespace
 		{
 			return ELeeGripPlaneHitKind::Other;
 		}
-		if (FMath::Abs(InHit.ImpactPoint.X - InPlaneX) > LeeClimbSurfaceBake::PlaneXTolerance)
+
+		// 2026.12.05 李奕勋 start
+		// X 一致判定を先に計算する（自身・同区块・旧面の判定に共通して使う）
+		const bool bOnTargetX = FMath::Abs(InHit.ImpactPoint.X - InPlaneX) <= LeeClimbSurfaceBake::PlaneXTolerance;
+
+		// 自身の面：X が一致するときだけ Self（ズレていれば Other として統計に載せる）
+		if (HitProcMesh == InSelfPlane)
 		{
-			return ELeeGripPlaneHitKind::Other;
+			return bOnTargetX ? ELeeGripPlaneHitKind::Self : ELeeGripPlaneHitKind::Other;
 		}
-		return (HitProcMesh == InSelfPlane) ? ELeeGripPlaneHitKind::Self : ELeeGripPlaneHitKind::SamePlane;
+
+		if (HitProcMesh->ComponentTags.Contains(LeeClimbSurfaceBake::PlaneTag))
+		{
+			// 投影済み面：所属区块が違えば X に関係なく OtherBlock（別区块への先当たりを見逃さない）
+			const AActor* HitOwner = HitProcMesh->GetOwner();
+			const TOptional<FGuid> HitBlockId = HitOwner ? LeeClimbSurfaceBake::ReadHoldBlockId(HitOwner) : TOptional<FGuid>();
+			const bool bSameBlock = (HitBlockId.IsSet() == InTargetBlockId.IsSet())
+				&& (!HitBlockId.IsSet() || HitBlockId.GetValue() == InTargetBlockId.GetValue());
+			if (!bSameBlock)
+			{
+				return ELeeGripPlaneHitKind::OtherBlock;
+			}
+		}
+		// 同じ区块（または PlaneTag 無しの旧面）：X の一致で SamePlane／Other を分ける
+		return bOnTargetX ? ELeeGripPlaneHitKind::SamePlane : ELeeGripPlaneHitKind::Other;
+		// 2026.12.05 李奕勋 end
 	}
 
-	/** @brief 平面クエリの最初の命中を表示用の文字列へまとめる（分類・アクタ・コンポーネント・命中点 X）。 */
-	FString DescribeGripPlaneHit(const FHitResult& InHit, const ELeeGripPlaneHitKind InKind)
+	/**
+	 * @brief 平面クエリの最初の命中を表示用の文字列へまとめる（分類・アクタ・コンポーネント・区块・命中点 X）。
+	 *        区块名は同じレベルのマーカー（FindGripBlockMarker）で検証し、
+	 *        見つからなければ「失效」、タグ無しなら「默认」と表示する。
+	 * @param InHit クエリ結果。
+	 * @param InKind 命中の分類。
+	 * @param InLevel 検証に使うレベル（無ければ nullptr）。
+	 * @return 表示用の文章。
+	 */
+	FString DescribeGripPlaneHit(const FHitResult& InHit, const ELeeGripPlaneHitKind InKind, ULevel* InLevel)
 	{
 		switch (InKind)
 		{
@@ -250,10 +335,32 @@ namespace
 					InHit.GetActor() ? *InHit.GetActor()->GetActorLabel() : TEXT("?"),
 					InHit.GetComponent() ? *InHit.GetComponent()->GetName() : TEXT("?"));
 			default:
-				return FString::Printf(TEXT("%s / %s（命中点 X = %.2f）"),
-					InHit.GetActor() ? *InHit.GetActor()->GetActorLabel() : TEXT("?"),
+			{
+				// 命中した抓点の所属区块を実名で出す（別区块・失效・既定の区別が分かるように）
+				const AActor* HitActor = InHit.GetActor();
+				const TOptional<FGuid> HitBlockId = HitActor ? LeeClimbSurfaceBake::ReadHoldBlockId(HitActor) : TOptional<FGuid>();
+				FString BlockText;
+				if (!HitBlockId.IsSet())
+				{
+					BlockText = TEXT("默认");
+				}
+				else if (InLevel)
+				{
+					const ATargetPoint* Marker = LeeClimbSurfaceBake::FindGripBlockMarker(InLevel, HitBlockId.GetValue());
+					BlockText = Marker
+						? Marker->GetActorLabel()
+						: FString::Printf(TEXT("区块 %s（失效）"), *HitBlockId->ToString());
+				}
+				else
+				{
+					BlockText = FString::Printf(TEXT("区块 %s"), *HitBlockId->ToString());
+				}
+				return FString::Printf(TEXT("%s / %s（区块：%s，命中点 X = %.2f）"),
+					HitActor ? *HitActor->GetActorLabel() : TEXT("?"),
 					InHit.GetComponent() ? *InHit.GetComponent()->GetName() : TEXT("?"),
+					*BlockText,
 					InHit.ImpactPoint.X);
+			}
 		}
 	}
 
@@ -267,7 +374,9 @@ namespace
 
 	/**
 	 * @brief 抓握平面の移行・再烘焙の集計から表示用の文章を作る。
-	 *        平面 X の由来と件数だけを載せる。逐点の結果は LogGripPlaneMigrateItems がログへ出す。
+	 *        bPlaneXResolved は既定区块の深度だけを表す。既定が未確定でも明示区块の処理が
+	 *        成立していれば「源几何なし」ではなく、区块単位の処理である旨を正しく出す。
+	 *        逐点の結果は LogGripPlaneMigrateItems がログへ出す。
 	 * @param InTitle 行の先頭に付ける見出し（抓握平面迁移 / 抓握平面重烘焙）。
 	 * @param InResult CommitLevelPlan の集計。
 	 * @param InUpToDateCount 変更不要と判断した抓点数。
@@ -278,11 +387,21 @@ namespace
 		FString Summary;
 		if (InResult.bPlaneXResolved)
 		{
-			Summary += FString::Printf(TEXT("%s：平面 X = %.2f cm（%s）\n"), InTitle, InResult.PlaneX, *InResult.PlaneSource);
+			// 2026.12.05 李奕勋 start
+			// 平面 X は既定区块の深度であることを文言に明記する
+			//Summary += FString::Printf(TEXT("%s：平面 X = %.2f cm（%s）\n"), InTitle, InResult.PlaneX, *InResult.PlaneSource);
+			Summary += FString::Printf(TEXT("%s：默认区块深度 X = %.2f cm（%s）\n"), InTitle, InResult.PlaneX, *InResult.PlaneSource);
+			// 2026.12.05 李奕勋 end
 		}
 		else
 		{
-			Summary += FString::Printf(TEXT("%s：无法确定平面 X（关卡内没有可用的抓点源几何）\n"), InTitle);
+			// 2026.12.05 李奕勋 start
+			// 既定が未確定でも明示区块の書き込みが成立していれば、エラーではなく区块単位の処理として報告する
+			//Summary += FString::Printf(TEXT("%s：无法确定平面 X（关卡内没有可用的抓点源几何）\n"), InTitle);
+			Summary += (InResult.ChangedCount > 0)
+				? FString::Printf(TEXT("%s：按所属区块处理，默认区块深度尚未建立\n"), InTitle)
+				: FString::Printf(TEXT("%s：无法确定平面 X（关卡内没有可用的抓点源几何）\n"), InTitle);
+			// 2026.12.05 李奕勋 end
 		}
 		Summary += FString::Printf(TEXT("变更 %d，已是最新 %d，失败 %d；关卡未自动保存，请确认后手动保存"),
 			InResult.ChangedCount, InUpToDateCount, InResult.FailedCount);
@@ -1073,6 +1192,10 @@ void FLeeMapEditorTool::HandleMapOpened(const FString& InFilename, bool bInAsTem
 		return;
 	}
 	// この時点で GetCurrentLevel は新しく開いたレベルになっている
+	// 2026.12.05 李奕勋 start
+	// 切図後は選択中の区块を既定へ戻す（旧レベルのマーカー参照を引きずらない）
+	ActiveGripBlockId = FGuid();
+	// 2026.12.05 李奕勋 end
 	EnsureLevelGripPlane();
 }
 
@@ -1196,6 +1319,26 @@ bool FLeeMapEditorTool::EnsureLevelGripPlaneCore(FString& OutSummary)
 			/*InPrimaryObject*/ nullptr);
 		LeeClimbSurfaceBake::CommitLevelPlan(Plan, Result);
 	}
+	else
+	{
+		// 2026.12.05 李奕勋 start
+		// 書き込み対象が無くても失效区块項（保持項）があれば、トランザクションを開かずに
+		// 逐点結果だけを組み立ててログへ出す（失敗の原因をパネルへ残すため）
+		bool bHasKeepItems = false;
+		for (const LeeClimbSurfaceBake::FHoldPlan& HoldPlan : Plan.Holds)
+		{
+			if (HoldPlan.bKeepExistingCollision)
+			{
+				bHasKeepItems = true;
+				break;
+			}
+		}
+		if (bHasKeepItems)
+		{
+			LeeClimbSurfaceBake::CommitLevelPlan(Plan, Result);
+		}
+		// 2026.12.05 李奕勋 end
+	}
 	LogGripPlaneMigrateItems(Result);
 
 	OutSummary = BuildGripPlaneMigrateSummary(TEXT("抓握平面迁移"), Result, Plan.UpToDateCount);
@@ -1261,6 +1404,23 @@ FString FLeeMapEditorTool::RebakeLevelGripPlane()
 		Result.bPlaneXResolved = Plan.bPlaneXResolved;
 		Result.PlaneX = Plan.PlaneX;
 		Result.PlaneSource = Plan.PlaneSource;
+		// 2026.12.05 李奕勋 start
+		// 書き込み対象が無くても失效区块項（保持項）があれば、トランザクションを開かずに
+		// 逐点結果だけを組み立ててログへ出す（失敗の原因をパネルへ残すため）
+		bool bHasKeepItems = false;
+		for (const LeeClimbSurfaceBake::FHoldPlan& HoldPlan : Plan.Holds)
+		{
+			if (HoldPlan.bKeepExistingCollision)
+			{
+				bHasKeepItems = true;
+				break;
+			}
+		}
+		if (bHasKeepItems)
+		{
+			LeeClimbSurfaceBake::CommitLevelPlan(Plan, Result);
+		}
+		// 2026.12.05 李奕勋 end
 	}
 	LogGripPlaneMigrateItems(Result);
 
@@ -1406,33 +1566,78 @@ FString FLeeMapEditorTool::RebakeLevelGripPlane()
 
 // 2026.12.04 李奕勋 start
 // 2026.12.05 李奕勋 start
+// 2026.12.05 李奕勋 start
+//（抓握区块ごとの分組表示へ置き換え。元のコードは消さない）
+//void FLeeMapEditorTool::RenderRoutePlanePreview(FPrimitiveDrawInterface* PDI)
+//{
+//	// 表示 ON のときだけ描く（既定 ON・表示専用）。プレビューの有無・配置種別には依存しない。
+//	// 基準設定は不要になった：平面 X はレベル内の抓点に保存済みの値から解決する
+//	if (PDI == nullptr || !bGripPlaneVisible)
+//	{
+//		return;
+//	}
+//
+//	// 移行前のレベル（平面 X が未決定）では描かない
+//	double PlaneX = 0.0;
+//	FString PlaneSource;
+//	if (!ResolveGripPlane(PlaneX, PlaneSource))
+//	{
+//		return;
+//	}
+//
+//	// 烘焙済みの平面が 1 枚も無いレベルでは範囲の根拠も無いため描かない
+//	FVector2D MinYz = FVector2D::ZeroVector;
+//	FVector2D MaxYz = FVector2D::ZeroVector;
+//	TArray<FLeeRoutePlaneProjTriangle> ProjTriangles;
+//	if (!CollectRoutePlanePreviewData(MinYz, MaxYz, ProjTriangles))
+//	{
+//		return;
+//	}
+//
+//	DrawRoutePlanePreview(PDI, PlaneX, MinYz, MaxYz, ProjTriangles);
+//}
+
+/**
+ * @brief 抓握区块ごとに分組した烘焙済み面を、各組の実深度と自分の YZ 範囲だけで描く。
+ *        既定（ResolveGripPlane）が未決定のレベルでも、実烘焙面が 1 枚あればその実 X で表示する
+ *        （孤立旧面も実 X のまま表示）。表示 ON の既定・余白／最小寸法の規則は従来どおり。
+ * @param PDI 描画インターフェース。
+ */
 void FLeeMapEditorTool::RenderRoutePlanePreview(FPrimitiveDrawInterface* PDI)
 {
-	// 表示 ON のときだけ描く（既定 ON・表示専用）。プレビューの有無・配置種別には依存しない。
-	// 基準設定は不要になった：平面 X はレベル内の抓点に保存済みの値から解決する
+	// 表示 ON のときだけ描く（既定 ON・表示専用）。プレビューの有無・配置種別には依存しない
 	if (PDI == nullptr || !bGripPlaneVisible)
 	{
 		return;
 	}
 
-	// 移行前のレベル（平面 X が未決定）では描かない
-	double PlaneX = 0.0;
-	FString PlaneSource;
-	if (!ResolveGripPlane(PlaneX, PlaneSource))
+	// 区块（または既定）ごとの組を収集する。レベルの既定深度が未決定でも実面があれば描く
+	TArray<FLeeRoutePlanePreviewGroup> Groups;
+	if (!CollectRoutePlanePreviewData(Groups))
 	{
 		return;
 	}
 
-	// 烘焙済みの平面が 1 枚も無いレベルでは範囲の根拠も無いため描かない
-	FVector2D MinYz = FVector2D::ZeroVector;
-	FVector2D MaxYz = FVector2D::ZeroVector;
-	TArray<FLeeRoutePlaneProjTriangle> ProjTriangles;
-	if (!CollectRoutePlanePreviewData(MinYz, MaxYz, ProjTriangles))
+	// 各組は自分の三角形の YZ 包囲範囲と実深度だけで描く。
+	// 余白と最小寸法は従来の既定を組ごとに適用する
+	for (const FLeeRoutePlanePreviewGroup& Group : Groups)
 	{
-		return;
+		if (!Group.bHasVertices)
+		{
+			continue;
+		}
+		const double MinY = static_cast<double>(Group.YzBounds.Min.X);
+		const double MaxY = static_cast<double>(Group.YzBounds.Max.X);
+		const double MinZ = static_cast<double>(Group.YzBounds.Min.Y);
+		const double MaxZ = static_cast<double>(Group.YzBounds.Max.Y);
+		const double CenterY = (MinY + MaxY) * 0.5;
+		const double CenterZ = (MinZ + MaxZ) * 0.5;
+		const double HalfY = FMath::Max(LeeMapEditor::RoutePlaneIndicatorHalfSize, (MaxY - MinY) * 0.5 + RoutePlaneGridMarginCm);
+		const double HalfZ = FMath::Max(LeeMapEditor::RoutePlaneIndicatorHalfSize, (MaxZ - MinZ) * 0.5 + RoutePlaneGridMarginCm);
+		const FVector2D GridMinYz(CenterY - HalfY, CenterZ - HalfZ);
+		const FVector2D GridMaxYz(CenterY + HalfY, CenterZ + HalfZ);
+		DrawRoutePlanePreview(PDI, Group.PlaneX, GridMinYz, GridMaxYz, Group.Triangles);
 	}
-
-	DrawRoutePlanePreview(PDI, PlaneX, MinYz, MaxYz, ProjTriangles);
 }
 // 2026.12.05 李奕勋 end
 
@@ -1604,7 +1809,107 @@ void FLeeMapEditorTool::RenderRoutePlanePreview(FPrimitiveDrawInterface* PDI)
 //}
 // 2026.12.05 李奕勋 end
 
-bool FLeeMapEditorTool::CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVector2D& OutMaxYz, TArray<FLeeRoutePlaneProjTriangle>& OutTriangles)
+// 2026.12.05 李奕勋 start
+//（抓握区块ごとの分組収集へ置き換え。元のコードは消さない）
+//bool FLeeMapEditorTool::CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVector2D& OutMaxYz, TArray<FLeeRoutePlaneProjTriangle>& OutTriangles)
+//{
+//	// レベル走査はこの CollectHoldActors 1 回のみ（以降は返された配列を再利用する）。
+//	// タグではなく実抓点クラス＋盒体で判定済みの抓点一覧を使う
+//	const TArray<AActor*> HoldActors = CollectHoldActors();
+//	if (HoldActors.Num() == 0)
+//	{
+//		return false;
+//	}
+//
+//	// 烘焙済み抓握平面の実頂点（クエリに使われる面そのもの）で YZ 包囲箱とライン用三角形を作る。
+//	// 盒体ではなく平面の頂点を使い、X は読み取った実値のまま変更しない。
+//	// そのため平面の深さに誤差があれば画面にもそのまま現れる（表示で誤差を隠さない）。
+//	// 線分数は固定予算で打ち切るが、包囲箱は頂点全体から求める
+//	double MinY = TNumericLimits<double>::Max();
+//	double MaxY = TNumericLimits<double>::Lowest();
+//	double MinZ = TNumericLimits<double>::Max();
+//	double MaxZ = TNumericLimits<double>::Lowest();
+//	int32 RemainingSegments = RoutePlaneProjMaxSegmentsPerFrame;
+//	int32 DrawableHoldCount = 0;
+//	OutTriangles.Reset();
+//
+//	TArray<FVector> PlaneWorldVertices;
+//	for (AActor* HoldActor : HoldActors)
+//	{
+//		if (RemainingSegments < 3)
+//		{
+//			break;
+//		}
+//		if (!HoldActor)
+//		{
+//			continue;
+//		}
+//
+//		// 平面は「存在・登録済み・クエリ有効・Climbable を Block」のときだけ描く
+//		// （PIE 補助表示と同じ条件。未烘焙・空面の抓点は描かない）
+//		PlaneWorldVertices.Reset();
+//		if (!LeeClimbSurfaceBake::ReadPlaneWorldTriangles(HoldActor, PlaneWorldVertices))
+//		{
+//			continue;
+//		}
+//		++DrawableHoldCount;
+//
+//		for (int32 Base = 0; Base + 2 < PlaneWorldVertices.Num(); Base += 3)
+//		{
+//			const FVector& Vertex0 = PlaneWorldVertices[Base];
+//			const FVector& Vertex1 = PlaneWorldVertices[Base + 1];
+//			const FVector& Vertex2 = PlaneWorldVertices[Base + 2];
+//
+//			// 包囲箱は全頂点から求める（予算の影響を受けない）
+//			MinY = FMath::Min(MinY, FMath::Min(Vertex0.Y, FMath::Min(Vertex1.Y, Vertex2.Y)));
+//			MaxY = FMath::Max(MaxY, FMath::Max(Vertex0.Y, FMath::Max(Vertex1.Y, Vertex2.Y)));
+//			MinZ = FMath::Min(MinZ, FMath::Min(Vertex0.Z, FMath::Min(Vertex1.Z, Vertex2.Z)));
+//			MaxZ = FMath::Max(MaxZ, FMath::Max(Vertex0.Z, FMath::Max(Vertex1.Z, Vertex2.Z)));
+//
+//			if (RemainingSegments < 3)
+//			{
+//				continue;
+//			}
+//
+//			// YZ 投影として潰れて線にならない三角形は描かない（範囲だけに寄与する）
+//			if (FVector::CrossProduct(Vertex1 - Vertex0, Vertex2 - Vertex0).SizeSquared() < RoutePlaneProjMinAreaSq)
+//			{
+//				continue;
+//			}
+//
+//			FLeeRoutePlaneProjTriangle& OutTri = OutTriangles.AddDefaulted_GetRef();
+//			OutTri.Vertices[0] = Vertex0;
+//			OutTri.Vertices[1] = Vertex1;
+//			OutTri.Vertices[2] = Vertex2;
+//			RemainingSegments -= 3;
+//		}
+//	}
+//
+//	// 烘焙済みの平面が 1 枚も無い（全部 未烘焙・空・移行前）なら描かない
+//	if (DrawableHoldCount == 0 || MinY > MaxY || MinZ > MaxZ)
+//	{
+//		return false;
+//	}
+//
+//	// 余白を足しつつ、平面インジケータ寸法（RoutePlaneIndicatorHalfSize）を下限にする。
+//	// 平面が小さくても最小範囲を保ち、規則的なステップ間隔を維持できるようにする
+//	const double CenterY = (MinY + MaxY) * 0.5;
+//	const double CenterZ = (MinZ + MaxZ) * 0.5;
+//	const double HalfY = FMath::Max(LeeMapEditor::RoutePlaneIndicatorHalfSize, (MaxY - MinY) * 0.5 + RoutePlaneGridMarginCm);
+//	const double HalfZ = FMath::Max(LeeMapEditor::RoutePlaneIndicatorHalfSize, (MaxZ - MinZ) * 0.5 + RoutePlaneGridMarginCm);
+//	OutMinYz = FVector2D(CenterY - HalfY, CenterZ - HalfZ);
+//	OutMaxYz = FVector2D(CenterY + HalfY, CenterZ + HalfZ);
+//	return true;
+//}
+
+/**
+ * @brief 実抓点を 1 週で走査し、烘焙済み面を「所属区块 ID ＋ 実深度（PlaneXTolerance 内）」で分組して収集する。
+ *        各組の YZ 包囲箱はその組の三角形だけで作るため、同じ X の別区块も範囲を共有しない。
+ *        ライン用三角形は固定予算で打ち切る（包囲箱は全頂点から求める）。キャッシュは持たない。
+ * @param OutGroups 収集した組の配列。
+ * @return 有効な平面頂点が 1 つでもある場合 true。
+ */
+bool FLeeMapEditorTool::CollectRoutePlanePreviewData(TArray<FLeeRoutePlanePreviewGroup>& OutGroups)
 {
 	// レベル走査はこの CollectHoldActors 1 回のみ（以降は返された配列を再利用する）。
 	// タグではなく実抓点クラス＋盒体で判定済みの抓点一覧を使う
@@ -1614,17 +1919,9 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVecto
 		return false;
 	}
 
-	// 烘焙済み抓握平面の実頂点（クエリに使われる面そのもの）で YZ 包囲箱とライン用三角形を作る。
-	// 盒体ではなく平面の頂点を使い、X は読み取った実値のまま変更しない。
-	// そのため平面の深さに誤差があれば画面にもそのまま現れる（表示で誤差を隠さない）。
-	// 線分数は固定予算で打ち切るが、包囲箱は頂点全体から求める
-	double MinY = TNumericLimits<double>::Max();
-	double MaxY = TNumericLimits<double>::Lowest();
-	double MinZ = TNumericLimits<double>::Max();
-	double MaxZ = TNumericLimits<double>::Lowest();
 	int32 RemainingSegments = RoutePlaneProjMaxSegmentsPerFrame;
 	int32 DrawableHoldCount = 0;
-	OutTriangles.Reset();
+	OutGroups.Reset();
 
 	TArray<FVector> PlaneWorldVertices;
 	for (AActor* HoldActor : HoldActors)
@@ -1639,13 +1936,39 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVecto
 		}
 
 		// 平面は「存在・登録済み・クエリ有効・Climbable を Block」のときだけ描く
-		// （PIE 補助表示と同じ条件。未烘焙・空面の抓点は描かない）
+		// （PIE 補助表示と同じ条件。未烘焙・空面の抓点は X も範囲も無いため描かない）
 		PlaneWorldVertices.Reset();
-		if (!LeeClimbSurfaceBake::ReadPlaneWorldTriangles(HoldActor, PlaneWorldVertices))
+		if (!LeeClimbSurfaceBake::ReadPlaneWorldTriangles(HoldActor, PlaneWorldVertices)
+			|| PlaneWorldVertices.Num() < 3)
 		{
 			continue;
 		}
 		++DrawableHoldCount;
+
+		// 所属区块（無タグは既定＝空）と実深度（面は YZ 平行なので先頭頂点の X がそのまま組の X）
+		const TOptional<FGuid> HoldBlockId = LeeClimbSurfaceBake::ReadHoldBlockId(HoldActor);
+		const double HoldPlaneX = PlaneWorldVertices[0].X;
+
+		// 既存の組から「同区块（同 ID または共に無タグ）かつ X が容差内」のものを探す
+		FLeeRoutePlanePreviewGroup* TargetGroup = nullptr;
+		for (FLeeRoutePlanePreviewGroup& Group : OutGroups)
+		{
+			const bool bSameBlock = (HoldBlockId.IsSet() == Group.BlockId.IsSet())
+				&& (!HoldBlockId.IsSet() || HoldBlockId.GetValue() == Group.BlockId.GetValue());
+			if (bSameBlock && FMath::Abs(Group.PlaneX - HoldPlaneX) <= LeeClimbSurfaceBake::PlaneXTolerance)
+			{
+				TargetGroup = &Group;
+				break;
+			}
+		}
+		if (!TargetGroup)
+		{
+			FLeeRoutePlanePreviewGroup& NewGroup = OutGroups.AddDefaulted_GetRef();
+			NewGroup.BlockId = HoldBlockId;
+			NewGroup.PlaneX = HoldPlaneX;
+			// AddDefaulted で配列が再確保される場合に備え、追加しなおしてからポインタを取る
+			TargetGroup = &OutGroups.Last();
+		}
 
 		for (int32 Base = 0; Base + 2 < PlaneWorldVertices.Num(); Base += 3)
 		{
@@ -1653,11 +1976,24 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVecto
 			const FVector& Vertex1 = PlaneWorldVertices[Base + 1];
 			const FVector& Vertex2 = PlaneWorldVertices[Base + 2];
 
-			// 包囲箱は全頂点から求める（予算の影響を受けない）
-			MinY = FMath::Min(MinY, FMath::Min(Vertex0.Y, FMath::Min(Vertex1.Y, Vertex2.Y)));
-			MaxY = FMath::Max(MaxY, FMath::Max(Vertex0.Y, FMath::Max(Vertex1.Y, Vertex2.Y)));
-			MinZ = FMath::Min(MinZ, FMath::Min(Vertex0.Z, FMath::Min(Vertex1.Z, Vertex2.Z)));
-			MaxZ = FMath::Max(MaxZ, FMath::Max(Vertex0.Z, FMath::Max(Vertex1.Z, Vertex2.Z)));
+			// 包囲箱はこの組の全頂点から求める（予算の影響を受けない）
+			const FVector Vertices[3] = { Vertex0, Vertex1, Vertex2 };
+			for (const FVector& Vertex : Vertices)
+			{
+				const FVector2D VertexYz(Vertex.Y, Vertex.Z);
+				if (!TargetGroup->bHasVertices)
+				{
+					TargetGroup->YzBounds = FBox2D(VertexYz, VertexYz);
+					TargetGroup->bHasVertices = true;
+				}
+				else
+				{
+					TargetGroup->YzBounds.Min.X = FMath::Min(TargetGroup->YzBounds.Min.X, static_cast<float>(Vertex.Y));
+					TargetGroup->YzBounds.Min.Y = FMath::Min(TargetGroup->YzBounds.Min.Y, static_cast<float>(Vertex.Z));
+					TargetGroup->YzBounds.Max.X = FMath::Max(TargetGroup->YzBounds.Max.X, static_cast<float>(Vertex.Y));
+					TargetGroup->YzBounds.Max.Y = FMath::Max(TargetGroup->YzBounds.Max.Y, static_cast<float>(Vertex.Z));
+				}
+			}
 
 			if (RemainingSegments < 3)
 			{
@@ -1670,7 +2006,7 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVecto
 				continue;
 			}
 
-			FLeeRoutePlaneProjTriangle& OutTri = OutTriangles.AddDefaulted_GetRef();
+			FLeeRoutePlaneProjTriangle& OutTri = TargetGroup->Triangles.AddDefaulted_GetRef();
 			OutTri.Vertices[0] = Vertex0;
 			OutTri.Vertices[1] = Vertex1;
 			OutTri.Vertices[2] = Vertex2;
@@ -1678,22 +2014,21 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVecto
 		}
 	}
 
-	// 烘焙済みの平面が 1 枚も無い（全部 未烘焙・空・移行前）なら描かない
-	if (DrawableHoldCount == 0 || MinY > MaxY || MinZ > MaxZ)
+	// 烘焙済みの面が 1 枚も無い（全部 未烘焙・空・移行前）なら描かない
+	if (DrawableHoldCount == 0)
 	{
 		return false;
 	}
-
-	// 余白を足しつつ、平面インジケータ寸法（RoutePlaneIndicatorHalfSize）を下限にする。
-	// 平面が小さくても最小範囲を保ち、規則的なステップ間隔を維持できるようにする
-	const double CenterY = (MinY + MaxY) * 0.5;
-	const double CenterZ = (MinZ + MaxZ) * 0.5;
-	const double HalfY = FMath::Max(LeeMapEditor::RoutePlaneIndicatorHalfSize, (MaxY - MinY) * 0.5 + RoutePlaneGridMarginCm);
-	const double HalfZ = FMath::Max(LeeMapEditor::RoutePlaneIndicatorHalfSize, (MaxZ - MinZ) * 0.5 + RoutePlaneGridMarginCm);
-	OutMinYz = FVector2D(CenterY - HalfY, CenterZ - HalfZ);
-	OutMaxYz = FVector2D(CenterY + HalfY, CenterZ + HalfZ);
-	return true;
+	for (const FLeeRoutePlanePreviewGroup& Group : OutGroups)
+	{
+		if (Group.bHasVertices)
+		{
+			return true;
+		}
+	}
+	return false;
 }
+// 2026.12.05 李奕勋 end
 
 // 旧シグネチャ（平面 X を引数に持たず、基準値 RoutePlaneBaseX を参照していた）。元のコードは消さない
 //void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const
@@ -1990,6 +2325,24 @@ FString FLeeMapEditorTool::ApplyHold()
 	// 適用の前に、レベルの他の抓点がみんな抓握平面（固定 X）を持つようにする（済みなら何もしない）。
 	// 平面 X は保存済みの値から決まるため、この抓点の烘焙は既存の平面と同じ X へ投影される。
 	// この抓点がレベルの最初の抓点なら、烘焙時にこの抓点の裁切結果から平面 X が決まる
+	// 2026.12.05 李奕勋 start
+	// 既存抓点が失效区块（同層にマーカー不在）を参照する場合は、一切の変更前に拒否して旧面を保持する
+	if (ExistingHold)
+	{
+		const TOptional<FGuid> ExistingBlockId = LeeClimbSurfaceBake::ReadHoldBlockId(ExistingHold);
+		if (ExistingBlockId.IsSet() && ExistingBlockId->IsValid()
+			&& !LeeClimbSurfaceBake::FindGripBlockMarker(World->GetCurrentLevel(), *ExistingBlockId))
+		{
+			const FString RejectMessage = FString::Printf(
+				TEXT("已拒绝应用：抓点引用的区块 %s 缺少标记，已保留原烘焙面；请先修复区块标记或转移抓点"),
+				*ExistingBlockId->ToString());
+			LastNoticeMessage = RejectMessage;
+			UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("ApplyHold rejected: %s"), *RejectMessage);
+			NotifyChanged();
+			return RejectMessage;
+		}
+	}
+	// 2026.12.05 李奕勋 end
 	EnsureLevelGripPlane();
 	// 2026.12.05 李奕勋 end
 
@@ -2027,6 +2380,15 @@ FString FLeeMapEditorTool::ApplyHold()
 	HoldActor->Tags.Remove(LeeMapEditor::HoldStrongTag);
 	HoldActor->Tags.Remove(LeeMapEditor::HoldWeakTag);
 	HoldActor->Tags.AddUnique(GetCurrentHoldTag());
+
+	// 2026.12.05 李奕勋 start
+	// 新規抓点は生成後・烘焙前に活動区块の GUID を書き込む（既存抓点の所属は変更しない）。
+	// 活動区块が失效している場合は GetActiveGripBlockId が既定へ読み替えるため、タグは付かない
+	if (!ExistingHold)
+	{
+		LeeClimbSurfaceBake::SetHoldBlockId(HoldActor, GetActiveGripBlockId());
+	}
+	// 2026.12.05 李奕勋 end
 
 	// 盒体全尺寸（SetBoxExtent 使用半尺寸）
 	if (UBoxComponent* BoxComp = Cast<UBoxComponent>(HoldActor->GetRootComponent()))
@@ -2719,8 +3081,31 @@ void FLeeMapEditorTool::RunGripPlaneCheck(const FString& InConfigLine, const boo
 	const double PlaneX = Plane->GetComponentTransform().GetTranslation().X;
 	const FCollisionQueryParams QueryParams = MakeTraceParams(/*bTraceComplex*/ true);
 
+	// 2026.12.05 李奕勋 start
+	// 対象抓点の所属区块（分類と表示に使う）。表示名は同層マーカーで検証する
+	AActor* CheckOwner = Plane->GetOwner();
+	const TOptional<FGuid> TargetBlockId = CheckOwner ? LeeClimbSurfaceBake::ReadHoldBlockId(CheckOwner) : TOptional<FGuid>();
+	ULevel* CheckLevel = World->GetCurrentLevel();
+	FString TargetBlockText;
+	if (!TargetBlockId.IsSet())
+	{
+		TargetBlockText = TEXT("默认");
+	}
+	else if (const ATargetPoint* TargetMarker = LeeClimbSurfaceBake::FindGripBlockMarker(CheckLevel, TargetBlockId.GetValue()))
+	{
+		TargetBlockText = TargetMarker->GetActorLabel();
+	}
+	else
+	{
+		TargetBlockText = FString::Printf(TEXT("区块 %s（失效）"), *TargetBlockId->ToString());
+	}
+	// 2026.12.05 李奕勋 end
+
 	int32 SelfCount = 0;
 	int32 SamePlaneCount = 0;
+	// 2026.12.05 李奕勋 start
+	int32 OtherBlockCount = 0; //!< 同 X でも別区块の面に先に当たった数（有効な目標命中には数えない）
+	// 2026.12.05 李奕勋 end
 	int32 OtherCount = 0;
 	int32 MissCount = 0;
 	int32 FirstFailureSample = INDEX_NONE;
@@ -2740,7 +3125,7 @@ void FLeeMapEditorTool::RunGripPlaneCheck(const FString& InConfigLine, const boo
 			FHitResult PlaneHit;
 			World->LineTraceSingleByChannel(PlaneHit, TraceStart, TraceEnd, ECC_GameTraceChannel1, QueryParams);
 
-			const ELeeGripPlaneHitKind HitKind = ClassifyGripPlaneHit(PlaneHit, Plane, PlaneX);
+			const ELeeGripPlaneHitKind HitKind = ClassifyGripPlaneHit(PlaneHit, Plane, PlaneX, TargetBlockId);
 			switch (HitKind)
 			{
 				case ELeeGripPlaneHitKind::Self:
@@ -2749,6 +3134,11 @@ void FLeeMapEditorTool::RunGripPlaneCheck(const FString& InConfigLine, const boo
 				case ELeeGripPlaneHitKind::SamePlane:
 					++SamePlaneCount;
 					break;
+				// 2026.12.05 李奕勋 start
+				case ELeeGripPlaneHitKind::OtherBlock:
+					++OtherBlockCount;
+					break;
+				// 2026.12.05 李奕勋 end
 				case ELeeGripPlaneHitKind::Other:
 					++OtherCount;
 					break;
@@ -2762,23 +3152,28 @@ void FLeeMapEditorTool::RunGripPlaneCheck(const FString& InConfigLine, const boo
 			{
 				FirstFailureSample = SampleIndex;
 				FirstFailure = FString::Printf(TEXT("代表点 %d 的 %s：%s"),
-					SampleIndex, (Side == 0) ? TEXT("-X → +X") : TEXT("+X → -X"), *DescribeGripPlaneHit(PlaneHit, HitKind));
+					SampleIndex, (Side == 0) ? TEXT("-X → +X") : TEXT("+X → -X"), *DescribeGripPlaneHit(PlaneHit, HitKind, CheckLevel));
 			}
 		}
 	}
 
-	const bool bAllOnPlane = (OtherCount == 0 && MissCount == 0);
-	LastCheck.HitCount = SelfCount + SamePlaneCount + OtherCount;
+	// 2026.12.05 李奕勋 start
+	//const bool bAllOnPlane = (OtherCount == 0 && MissCount == 0);
+	// OtherBlock は命中数には数えるが、目標区块の有効命中としては扱わない（成功判定に含めない）
+	const bool bAllOnPlane = (OtherBlockCount == 0 && OtherCount == 0 && MissCount == 0);
+	// 2026.12.05 李奕勋 end
+	//LastCheck.HitCount = SelfCount + SamePlaneCount + OtherCount;
+	LastCheck.HitCount = SelfCount + SamePlaneCount + OtherBlockCount + OtherCount;
 	LastCheck.bSelfHit = (SelfCount > 0);
 	LastCheck.bSuccess = bAllOnPlane && bInConfigOk;
 	if (bAllOnPlane)
 	{
 		LastCheck.FirstHitName = Plane->GetOwner() ? Plane->GetOwner()->GetActorLabel() : TEXT("抓握平面");
 	}
-	LastCheck.Detail = FString::Printf(TEXT("Climbable 查询（平面 X = %.2f，沿 ±X，%d 个代表点 × 2 方向）：%s\n自身平面 %d，同平面其他抓点 %d，非平面 %d，无命中 %d\n%s%s"),
-		PlaneX, NumSamples,
-		bAllOnPlane ? TEXT("全部命中同一 X 的抓握平面，攀爬查询有效") : TEXT("存在未落在抓握平面上的查询，请重新应用或重烘焙"),
-		SelfCount, SamePlaneCount, OtherCount, MissCount,
+	LastCheck.Detail = FString::Printf(TEXT("Climbable 查询（目标区块：%s，平面 X = %.2f，沿 ±X，%d 个代表点 × 2 方向）：%s\n自身平面 %d，同平面其他抓点 %d，其他区块 %d，非平面 %d，无命中 %d\n%s%s"),
+		*TargetBlockText, PlaneX, NumSamples,
+		bAllOnPlane ? TEXT("全部命中目标区块的抓握平面，攀爬查询有效") : TEXT("存在未落在目标区块抓握平面上的查询，请重新应用或重烘焙"),
+		SelfCount, SamePlaneCount, OtherBlockCount, OtherCount, MissCount,
 		*InConfigLine,
 		FirstFailureSample == INDEX_NONE ? TEXT("") : *FString::Printf(TEXT("首个问题：%s\n"), *FirstFailure));
 }
@@ -2808,6 +3203,26 @@ void FLeeMapEditorTool::RunGripPlaneReverseProbe()
 	const FVector& SamplePoint = SamplePoints[0];
 	const FCollisionQueryParams QueryParams = MakeTraceParams(/*bTraceComplex*/ true);
 
+	// 2026.12.05 李奕勋 start
+	// 対象抓点の所属区块（分類と表示に使う）。表示名は同層マーカーで検証する
+	AActor* ProbeOwner = Plane->GetOwner();
+	const TOptional<FGuid> TargetBlockId = ProbeOwner ? LeeClimbSurfaceBake::ReadHoldBlockId(ProbeOwner) : TOptional<FGuid>();
+	ULevel* CheckLevel = World->GetCurrentLevel();
+	FString TargetBlockText;
+	if (!TargetBlockId.IsSet())
+	{
+		TargetBlockText = TEXT("默认");
+	}
+	else if (const ATargetPoint* TargetMarker = LeeClimbSurfaceBake::FindGripBlockMarker(CheckLevel, TargetBlockId.GetValue()))
+	{
+		TargetBlockText = TargetMarker->GetActorLabel();
+	}
+	else
+	{
+		TargetBlockText = FString::Printf(TEXT("区块 %s（失效）"), *TargetBlockId->ToString());
+	}
+	// 2026.12.05 李奕勋 end
+
 	// プレイヤー側（-X）から +X へ、反対側（+X）から -X へ。どちらも最初の命中が同じ X の平面であること
 	FHitResult FrontHit;
 	World->LineTraceSingleByChannel(FrontHit,
@@ -2820,8 +3235,8 @@ void FLeeMapEditorTool::RunGripPlaneReverseProbe()
 		SamplePoint - FVector(GripPlaneCheckPenetrationCm, 0.0, 0.0),
 		ECC_GameTraceChannel1, QueryParams);
 
-	const ELeeGripPlaneHitKind FrontKind = ClassifyGripPlaneHit(FrontHit, Plane, PlaneX);
-	const ELeeGripPlaneHitKind BackKind = ClassifyGripPlaneHit(BackHit, Plane, PlaneX);
+	const ELeeGripPlaneHitKind FrontKind = ClassifyGripPlaneHit(FrontHit, Plane, PlaneX, TargetBlockId);
+	const ELeeGripPlaneHitKind BackKind = ClassifyGripPlaneHit(BackHit, Plane, PlaneX, TargetBlockId);
 	const auto IsOnGripPlane = [](const ELeeGripPlaneHitKind InKind)
 	{
 		return InKind == ELeeGripPlaneHitKind::Self || InKind == ELeeGripPlaneHitKind::SamePlane;
@@ -2831,11 +3246,11 @@ void FLeeMapEditorTool::RunGripPlaneReverseProbe()
 	LastCheck.bSelfHit = (FrontKind == ELeeGripPlaneHitKind::Self);
 	LastCheck.bSuccess = IsOnGripPlane(FrontKind) && IsOnGripPlane(BackKind);
 	LastCheck.FirstHitName = FrontHit.GetActor() ? FrontHit.GetActor()->GetActorLabel() : TEXT("无命中");
-	LastCheck.Detail = FString::Printf(TEXT("外侧反查（平面 X = %.2f，沿 ±X）：玩家侧 -X → +X 的首个命中：%s；反侧 +X → -X 的首个命中：%s，%s"),
-		PlaneX,
-		*DescribeGripPlaneHit(FrontHit, FrontKind),
-		*DescribeGripPlaneHit(BackHit, BackKind),
-		LastCheck.bSuccess ? TEXT("通过") : TEXT("未通过（未落在抓握平面上，请重新应用或重烘焙）"));
+	LastCheck.Detail = FString::Printf(TEXT("外侧反查（目标区块：%s，平面 X = %.2f，沿 ±X）：玩家侧 -X → +X 的首个命中：%s；反侧 +X → -X 的首个命中：%s，%s"),
+		*TargetBlockText, PlaneX,
+		*DescribeGripPlaneHit(FrontHit, FrontKind, CheckLevel),
+		*DescribeGripPlaneHit(BackHit, BackKind, CheckLevel),
+		LastCheck.bSuccess ? TEXT("通过") : TEXT("未通过（未落在目标区块的抓握平面上，请重新应用或重烘焙）"));
 }
 // 2026.12.05 李奕勋 end
 
@@ -3585,6 +4000,702 @@ bool FLeeMapEditorTool::GetFocusTransform(FTransform& OutTransform) const
 	}
 	return false;
 }
+
+// 2026.12.05 李奕勋 start
+// ---------------------------------------------------------------------------
+// 抓握区块（固定インターフェース群）と Undo/Redo 更新
+// ---------------------------------------------------------------------------
+
+void FLeeMapEditorTool::PostUndo(bool bSuccess)
+{
+	// Undo 実行後：無効参照の掃除・旧検査結果の破棄・視口とパネルの更新を行う
+	UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("PostUndo (bSuccess=%d): refresh grip plane state"), bSuccess ? 1 : 0);
+	InvalidateWorldReferences();
+	LastCheck = LeeMapEditor::FLeeCheckResult();
+	LastNoticeMessage.Reset();
+	NotifyChanged();
+	InvalidateAllLevelViewports();
+}
+
+void FLeeMapEditorTool::PostRedo(bool bSuccess)
+{
+	// Redo 実行後も Undo と同じ更新を行う
+	PostUndo(bSuccess);
+}
+
+namespace
+{
+	/**
+	 * @brief 現在のエディタレベルを安全に取得する（PIE 中や無効状態は nullptr）。
+	 * @return 編集可能な ULevel。取得できなければ nullptr。
+	 */
+	ULevel* GetLeeBlockEditorLevelSafe()
+	{
+		if (!GEditor)
+		{
+			return nullptr;
+		}
+		const UWorld* World = GEditor->GetEditorWorldContext(/*bEnsureExists*/ false).World();
+		return World ? World->GetCurrentLevel() : nullptr;
+	}
+
+	/**
+	 * @brief 抓点の投影元三角形を取得する（事前検査＋幾何キャッシュ用）。
+	 *        保存済み生成面を優先し、既存の空平面は「空結果」として許容する（空面の保持を壊さない）。
+	 *        未烘焙の場合は盒体の実貼附先 UStaticMeshComponent から ClipRockToWorld で裁切する。
+	 * @param Hold 対象抓点。
+	 * @param OutVertices 取得した世界三角形（空も許容）。
+	 * @param OutMessage 失敗理由。
+	 * @return 幾何の取得（空結果を含む）に成功すれば true。
+	 */
+	bool CollectHoldGeometryForBlock(AActor* Hold, TArray<FVector>& OutVertices, FString& OutMessage)
+	{
+		OutVertices.Reset();
+		OutMessage.Reset();
+		if (LeeClimbSurfaceBake::FindPlane(Hold))
+		{
+			// 既存生成面（空平面を含む）をそのまま使う
+			LeeClimbSurfaceBake::ReadPlaneWorldTriangles(Hold, OutVertices);
+			return true;
+		}
+
+		USceneComponent* RootComp = Hold ? Hold->GetRootComponent() : nullptr;
+		UStaticMeshComponent* Rock = RootComp ? Cast<UStaticMeshComponent>(RootComp->GetAttachParent()) : nullptr;
+		if (!Rock)
+		{
+			OutMessage = TEXT("预检失败：抓点没有已烘焙的生成面，也未贴附到静态网格岩体");
+			return false;
+		}
+		FString ClipMessage;
+		if (!LeeClimbSurfaceBake::ClipRockToWorld(Hold, Rock, OutVertices, ClipMessage))
+		{
+			OutMessage = ClipMessage;
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * @brief GEditor の現在選択から、指定レベルに属する実抓点だけを集める。
+	 * @param InLevel 対象レベル。
+	 * @param OutHolds 選択順の抓点配列。
+	 */
+	void CollectSelectedBlockHolds(ULevel* InLevel, TArray<AActor*>& OutHolds)
+	{
+		OutHolds.Reset();
+		if (!InLevel || !GEditor)
+		{
+			return;
+		}
+		USelection* SelectedActors = GEditor->GetSelectedActors();
+		if (!SelectedActors)
+		{
+			return;
+		}
+		TArray<AActor*> Selected;
+		SelectedActors->GetSelectedObjects<AActor>(Selected);
+		for (AActor* Actor : Selected)
+		{
+			if (Actor && Actor->GetLevel() == InLevel && LeeClimbSurfaceBake::IsHoldActor(Actor))
+			{
+				OutHolds.AddUnique(Actor);
+			}
+		}
+	}
+
+	//（Codex 審査により不使用のため退避。元のコードは消さない）
+	/**
+	 * @brief 抓点 1 件の所属区块 ID を既定（無効 GUID）込みで正規化して返す。
+	 * @param Hold 対象抓点。
+	 * @return タグ無しなら無効 GUID、タグ付きならその GUID（無効値もそのまま）。
+	 */
+	//FGuid NormalizeHoldBlockId(AActor* Hold)
+	//{
+	//	const TOptional<FGuid> BlockId = LeeClimbSurfaceBake::ReadHoldBlockId(Hold);
+	//	return BlockId.IsSet() ? BlockId.GetValue() : FGuid();
+	//}
+}
+
+void FLeeMapEditorTool::GetGripBlocks(TArray<FGripBlockOption>& OutBlocks) const
+{
+	OutBlocks.Reset();
+
+	// 先頭は必ず既定項（無効 GUID）。深度は無タグ抓点の投票で解決する
+	FGripBlockOption& DefaultOption = OutBlocks.AddDefaulted_GetRef();
+	DefaultOption.Id = FGuid();
+	DefaultOption.Name = TEXT("默认（无区块）");
+
+	ULevel* Level = GetLeeBlockEditorLevelSafe();
+	if (!Level)
+	{
+		return;
+	}
+
+	double DefaultPlaneX = 0.0;
+	FString DefaultSource;
+	int32 DefaultCount = 0;
+	if (LeeClimbSurfaceBake::ResolveDefaultBlockPlaneX(Level, DefaultPlaneX, DefaultSource, DefaultCount))
+	{
+		DefaultOption.PlaneX = DefaultPlaneX;
+	}
+
+	// EditorOnly かつ BlockMarkerTag を持つ ATargetPoint を列挙する
+	for (AActor* Actor : Level->Actors)
+	{
+		const ATargetPoint* Marker = Cast<ATargetPoint>(Actor);
+		if (!Marker || !Marker->bIsEditorOnlyActor || !Marker->ActorHasTag(LeeClimbSurfaceBake::BlockMarkerTag))
+		{
+			continue;
+		}
+		FGripBlockOption& Option = OutBlocks.AddDefaulted_GetRef();
+		Option.Id = Marker->GetActorGuid();
+		Option.Name = Marker->GetActorLabel();
+		const double MarkerX = Marker->GetActorLocation().X;
+		if (FMath::IsFinite(MarkerX))
+		{
+			Option.PlaneX = MarkerX;
+		}
+	}
+}
+
+FGuid FLeeMapEditorTool::GetActiveGripBlockId() const
+{
+	if (!ActiveGripBlockId.IsValid())
+	{
+		return ActiveGripBlockId;
+	}
+
+	// 同層のマーカーを検証：不在なら既定（無効 GUID）へ読み替えて返す
+	ULevel* Level = GetLeeBlockEditorLevelSafe();
+	if (!Level || !LeeClimbSurfaceBake::FindGripBlockMarker(Level, ActiveGripBlockId))
+	{
+		return FGuid();
+	}
+	return ActiveGripBlockId;
+}
+
+void FLeeMapEditorTool::SetActiveGripBlockId(const FGuid& InId)
+{
+	if (ActiveGripBlockId != InId)
+	{
+		ActiveGripBlockId = InId;
+		NotifyChanged();
+	}
+}
+
+FString FLeeMapEditorTool::GetGripBlockStatus() const
+{
+	ULevel* Level = GetLeeBlockEditorLevelSafe();
+	if (!Level)
+	{
+		return TEXT("抓握区块：没有可编辑的关卡");
+	}
+
+	// 現在の区块
+	const FGuid ActiveId = GetActiveGripBlockId();
+	FString ActiveName = TEXT("默认（无区块）");
+	if (ActiveId.IsValid())
+	{
+		if (const ATargetPoint* Marker = LeeClimbSurfaceBake::FindGripBlockMarker(Level, ActiveId))
+		{
+			ActiveName = Marker->GetActorLabel();
+		}
+	}
+	FString Status = FString::Printf(TEXT("当前区块：%s"), *ActiveName);
+
+	// 焦点抓点（編集中の抓点）の所属
+	AActor* FocusHold = EditTarget.Get();
+	if (FocusHold && FocusHold->GetLevel() == Level && LeeClimbSurfaceBake::IsHoldActor(FocusHold))
+	{
+		const TOptional<FGuid> FocusId = LeeClimbSurfaceBake::ReadHoldBlockId(FocusHold);
+		if (!FocusId.IsSet())
+		{
+			Status += FString::Printf(TEXT("；焦点抓点 [%s]：默认"), *FocusHold->GetActorLabel());
+		}
+		else if (const ATargetPoint* FocusMarker = LeeClimbSurfaceBake::FindGripBlockMarker(Level, FocusId.GetValue()))
+		{
+			Status += FString::Printf(TEXT("；焦点抓点 [%s]：区块 [%s]"), *FocusHold->GetActorLabel(), *FocusMarker->GetActorLabel());
+		}
+		else
+		{
+			Status += FString::Printf(TEXT("；焦点抓点 [%s]：引用的区块 %s 缺少标记（失效）"),
+				*FocusHold->GetActorLabel(), *FocusId->ToString());
+		}
+	}
+
+	// 失效参照の集計（レベル全体）
+	int32 InvalidRefCount = 0;
+	for (AActor* Actor : Level->Actors)
+	{
+		if (!LeeClimbSurfaceBake::IsHoldActor(Actor))
+		{
+			continue;
+		}
+		const TOptional<FGuid> HoldId = LeeClimbSurfaceBake::ReadHoldBlockId(Actor);
+		if (HoldId.IsSet() && !LeeClimbSurfaceBake::FindGripBlockMarker(Level, HoldId.GetValue()))
+		{
+			++InvalidRefCount;
+		}
+	}
+	if (InvalidRefCount > 0)
+	{
+		Status += FString::Printf(TEXT("；%d 个抓点引用了缺少标记的区块"), InvalidRefCount);
+	}
+	return Status;
+}
+
+FString FLeeMapEditorTool::CreateGripBlockFromSelection()
+{
+	ULevel* Level = GetLeeBlockEditorLevelSafe();
+	if (!Level)
+	{
+		return TEXT("创建失败：没有可编辑的关卡");
+	}
+
+	// 同レベルの実抓点を優先し、空選択は有効な EditTarget で代替する
+	TArray<AActor*> SelectedHolds;
+	CollectSelectedBlockHolds(Level, SelectedHolds);
+	AActor* SourceHold = nullptr;
+	if (SelectedHolds.Num() == 1)
+	{
+		SourceHold = SelectedHolds[0];
+	}
+	else if (SelectedHolds.Num() == 0)
+	{
+		AActor* EditTargetHold = EditTarget.Get();
+		if (EditTargetHold && EditTargetHold->GetLevel() == Level && LeeClimbSurfaceBake::IsHoldActor(EditTargetHold))
+		{
+			SourceHold = EditTargetHold;
+		}
+	}
+	if (!SourceHold)
+	{
+		return SelectedHolds.Num() > 1
+			? TEXT("创建失败：一次只能为 1 个选中的抓点创建区块（请只选择 1 个抓点）")
+			: TEXT("创建失败：请先选中 1 个抓点，或进入一个抓点的编辑状态");
+	}
+
+	UBoxComponent* SourceBox = LeeClimbSurfaceBake::GetHoldBox(SourceHold);
+	if (!SourceBox)
+	{
+		return TEXT("创建失败：抓点缺少 UBoxComponent 盒体");
+	}
+
+	// 書き込み前の検査：実岩面の代表 X と、投影用の幾何を先に取得してキャッシュする
+	double RepresentativeX = 0.0;
+	FString RepresentativeSource;
+	if (!LeeClimbSurfaceBake::TryReadRepresentativeRockX(SourceHold, RepresentativeX, RepresentativeSource))
+	{
+		return FString::Printf(TEXT("创建失败：%s"), *RepresentativeSource);
+	}
+	TArray<FVector> SourceVertices;
+	FString GeometryMessage;
+	if (!CollectHoldGeometryForBlock(SourceHold, SourceVertices, GeometryMessage))
+	{
+		return FString::Printf(TEXT("创建失败：%s"), *GeometryMessage);
+	}
+
+	// ---- ここから書き込み：単一トランザクション（TUniquePtr で保持し、想定外失敗は Undo で戻す） ----
+	// トランザクションの多重開始は拒否する
+	if (GEditor->IsTransactionActive())
+	{
+		return TEXT("创建失败：编辑器已在其他事务中，请先结束当前操作");
+	}
+	TUniquePtr<FScopedTransaction> Transaction = MakeUnique<FScopedTransaction>(
+		TEXT("SplitClimbMapEditor"),
+		NSLOCTEXT("SplitClimbMapEditor", "CreateGripBlockTransaction", "SplitClimb 抓握区块 创建"),
+		SourceHold);
+	if (!Transaction.IsValid() || !Transaction->IsOutstanding())
+	{
+		Transaction.Reset();
+		return TEXT("创建失败：事务开启失败");
+	}
+
+	// マーカー生成：位置 X は代表 X、Y/Z は抓点位置
+	const FVector SourceLocation = SourceBox->GetComponentLocation();
+	const FTransform MarkerTransform(FQuat::Identity, FVector(RepresentativeX, SourceLocation.Y, SourceLocation.Z));
+	ATargetPoint* Marker = Cast<ATargetPoint>(GEditor->AddActor(
+		Level, ATargetPoint::StaticClass(), MarkerTransform, /*bSilent*/ true, RF_Transactional, /*bSelectActor*/ false));
+	if (!Marker)
+	{
+		// マーカー生成失敗：書き込みは未発生のため Undo せず正常に閉じるだけ
+		Transaction.Reset();
+		return TEXT("创建失败：区块标记（ATargetPoint）生成失败");
+	}
+
+	Marker->Modify();
+	Marker->bIsEditorOnlyActor = true;
+	Marker->SetActorEnableCollision(false);
+	//（UE 5.9 の AActor には SetIsSpatiallyLocked が無い。位置 gizmo のロックは SetLockLocation を使う）
+	//Marker->SetIsSpatiallyLocked(true);
+	Marker->SetLockLocation(true);
+	if (!Marker->Tags.Contains(LeeClimbSurfaceBake::BlockMarkerTag))
+	{
+		Marker->Tags.Add(LeeClimbSurfaceBake::BlockMarkerTag);
+	}
+	// 区块名は抓握区块＋短い GUID で他のマーカーと区別できるようにする
+	Marker->SetActorLabel(FString::Printf(TEXT("抓握区块 %s"), *FGuid::NewGuid().ToString(EGuidFormats::Short)));
+
+	// 実際の ActorGuid を取得し、無効ならここまでの生成を Undo で取り消す
+	const FGuid NewBlockId = Marker->GetActorGuid();
+	if (!NewBlockId.IsValid())
+	{
+		//（FScopedTransaction::Cancel は記録を失うだけで対象を復元しないため使わない）
+		Transaction.Reset();
+		GEditor->UndoTransaction(/*bPollForCompletion*/ false);
+		return TEXT("创建失败：区块标记的 ActorGuid 无效，已回滚本次创建");
+	}
+
+	LeeClimbSurfaceBake::SetHoldBlockId(SourceHold, NewBlockId);
+	FString ProjectMessage;
+	if (!LeeClimbSurfaceBake::ProjectToPlane(SourceHold, RepresentativeX, SourceVertices, ProjectMessage))
+	{
+		// 想定外の投影失敗：以降の処理を中止し、今回の生成を取り消して実結果を返す
+		Transaction.Reset();
+		GEditor->UndoTransaction(/*bPollForCompletion*/ false);
+		NotifyChanged();
+		InvalidateAllLevelViewports();
+		return FString::Printf(TEXT("创建失败：抓点投影失败，已回滚本次创建：%s"), *ProjectMessage);
+	}
+
+	// マーカーと投影の両方が成功した後でだけ新区块を活動化する
+	ActiveGripBlockId = NewBlockId;
+	LastNoticeMessage.Reset();
+	NotifyChanged();
+	InvalidateAllLevelViewports();
+	return FString::Printf(TEXT("已创建抓握区块 [%s]，抓点 [%s] 已加入并投影（X = %.2f cm）"),
+		*Marker->GetActorLabel(), *SourceHold->GetActorLabel(), RepresentativeX);
+}
+
+FString FLeeMapEditorTool::MoveSelectedHoldsToActiveGripBlock()
+{
+	ULevel* Level = GetLeeBlockEditorLevelSafe();
+	if (!Level)
+	{
+		return TEXT("转移失败：没有可编辑的关卡");
+	}
+
+	// 活動区块は検証済み値（失效中は既定へ読み替え）を使う
+	const FGuid TargetBlockId = GetActiveGripBlockId();
+
+	// 2026.12.05 李奕勋 start
+	// 対象収集：GEditor 選択の同レベル実抓点を優先し、空選択は有効な EditTarget で代替する。
+	// 既定深度のフォールバックを「本次の転入候補」だけへ限定するため、収集を目標 GUID の確定直後へ移した
+	TArray<AActor*> SelectedHolds;
+	CollectSelectedBlockHolds(Level, SelectedHolds);
+	if (SelectedHolds.Num() == 0)
+	{
+		AActor* EditTargetHold = EditTarget.Get();
+		if (EditTargetHold && EditTargetHold->GetLevel() == Level && LeeClimbSurfaceBake::IsHoldActor(EditTargetHold))
+		{
+			SelectedHolds.Add(EditTargetHold);
+		}
+	}
+	if (SelectedHolds.Num() == 0)
+	{
+		return TEXT("转移失败：请先选中要转入的抓点（或进入一个抓点的编辑状态）");
+	}
+	// 2026.12.05 李奕勋 end
+
+	// 目標 X を書き込み前に確定させる：明示区块はマーカー X、既定は投票→名前順フォールバック
+	double TargetX = 0.0;
+	FString XSource;
+	bool bResolved = false;
+	if (TargetBlockId.IsValid())
+	{
+		ATargetPoint* Marker = LeeClimbSurfaceBake::FindGripBlockMarker(Level, TargetBlockId);
+		if (!Marker)
+		{
+			return TEXT("转移失败：活动区块的标记不存在");
+		}
+		TargetX = Marker->GetActorLocation().X;
+		if (!FMath::IsFinite(TargetX))
+		{
+			return FString::Printf(TEXT("转移失败：区块 [%s] 的标记位置 X 无效"), *Marker->GetActorLabel());
+		}
+		XSource = FString::Printf(TEXT("活动区块 [%s] 的标记 X"), *Marker->GetActorLabel());
+		bResolved = true;
+	}
+	else
+	{
+		int32 VoteCount = 0;
+		if (LeeClimbSurfaceBake::ResolveDefaultBlockPlaneX(Level, TargetX, XSource, VoteCount))
+		{
+			bResolved = true;
+		}
+		else
+		{
+			// 2026.12.05 李奕勋 start
+			// 既定深度が決まらない場合：本次の転入候補（SelectedHolds）を Actor 名順に並べ、
+			// 最初の有効な保存済み X を決定論的に使う（レベル全体の抓点を集めて投票はしない）。
+			// UE 5.9 の TArray<AActor*>::Sort は比較器へ要素の参照（const AActor&）を渡すため、
+			// ポインタを受け取る比較器は C2664 になる（元のコードは消さない）
+			//TArray<AActor*> LevelHolds;
+			//for (AActor* Actor : Level->Actors)
+			//{
+			//	if (LeeClimbSurfaceBake::IsHoldActor(Actor))
+			//	{
+			//		LevelHolds.Add(Actor);
+			//	}
+			//}
+			//LevelHolds.Sort([](AActor* A, AActor* B)
+			//{
+			//	return A->GetName() < B->GetName();
+			//});
+			//for (AActor* HoldActor : LevelHolds)
+			TArray<AActor*> SortedCandidates = SelectedHolds;
+			SortedCandidates.Sort([](const AActor& A, const AActor& B)
+			{
+				return A.GetName() < B.GetName();
+			});
+			for (AActor* HoldActor : SortedCandidates)
+			// 2026.12.05 李奕勋 end
+			{
+				double StoredX = 0.0;
+				if (LeeClimbSurfaceBake::GetStoredPlaneX(HoldActor, StoredX) && FMath::IsFinite(StoredX))
+				{
+					TargetX = StoredX;
+					XSource = FString::Printf(TEXT("默认：按名称顺序首个已保存平面 [%s]"), *HoldActor->GetActorLabel());
+					bResolved = true;
+					break;
+				}
+			}
+		}
+	}
+	// 解決できた深度が非有限ならやはり拒否する（トランザクション前に確定させる）
+	if (!bResolved || !FMath::IsFinite(TargetX))
+	{
+		return TEXT("转移失败：无法确定有效的默认深度（关卡内没有任何已保存的平面 X，请先烘焙抓点或创建区块）");
+	}
+
+	// 2026.12.05 李奕勋 start
+	//（対象収集は目標 GUID 確定の直後へ移動した。元のコードは消さない）
+	//// 対象収集：GEditor 選択の同レベル実抓点を優先し、空選択は有効な EditTarget で代替する
+	//TArray<AActor*> SelectedHolds;
+	//CollectSelectedBlockHolds(Level, SelectedHolds);
+	//if (SelectedHolds.Num() == 0)
+	//{
+	//	AActor* EditTargetHold = EditTarget.Get();
+	//	if (EditTargetHold && EditTargetHold->GetLevel() == Level && LeeClimbSurfaceBake::IsHoldActor(EditTargetHold))
+	//	{
+	//		SelectedHolds.Add(EditTargetHold);
+	//	}
+	//}
+	//if (SelectedHolds.Num() == 0)
+	//{
+	//	return TEXT("转移失败：请先选中要转入的抓点（或进入一个抓点的编辑状态）");
+	//}
+	// 2026.12.05 李奕勋 end
+
+	// 事前検査：全対象の幾何を取得してキャッシュする（同区块の抓点はスキップ）
+	struct FPendingBlockMove
+	{
+		AActor* Hold;                 //!< 転送先抓点
+		TArray<FVector> Vertices;     //!< 投影用のキャッシュ済み世界三角形
+	};
+	TArray<FPendingBlockMove> Pending;
+	int32 SkippedCount = 0;
+	for (AActor* HoldActor : SelectedHolds)
+	{
+		// 既に転送先にいる抓点はスキップ：既定は「無タグ」だけ、明示区块は「設定済みかつ同 GUID」。
+		// 無効 GUID タグ付きの孤立点は既定へ転入（タグ除去）できる
+		const TOptional<FGuid> CurrentBlockId = LeeClimbSurfaceBake::ReadHoldBlockId(HoldActor);
+		const bool bAlreadyInTarget = TargetBlockId.IsValid()
+			? (CurrentBlockId.IsSet() && CurrentBlockId.GetValue() == TargetBlockId)
+			: !CurrentBlockId.IsSet();
+		if (bAlreadyInTarget)
+		{
+			++SkippedCount;
+			continue;
+		}
+		TArray<FVector> Vertices;
+		FString GeometryMessage;
+		if (!CollectHoldGeometryForBlock(HoldActor, Vertices, GeometryMessage))
+		{
+			return FString::Printf(TEXT("转移失败：[%s] %s"), *HoldActor->GetActorLabel(), *GeometryMessage);
+		}
+		FPendingBlockMove& NewMove = Pending.AddDefaulted_GetRef();
+		NewMove.Hold = HoldActor;
+		NewMove.Vertices = MoveTemp(Vertices);
+	}
+	if (Pending.Num() == 0)
+	{
+		return SkippedCount > 0
+			? FString::Printf(TEXT("选中的 %d 个抓点已在活动区块中，无需转移"), SkippedCount)
+			: TEXT("转移失败：没有可转移的抓点");
+	}
+
+	// ---- ここから書き込み：単一トランザクション（想定外失敗は正常に閉じてから Undo で戻す） ----
+	// トランザクションの多重開始は拒否する
+	if (GEditor->IsTransactionActive())
+	{
+		return TEXT("转移失败：编辑器已在其他事务中，请先结束当前操作");
+	}
+	TUniquePtr<FScopedTransaction> Transaction = MakeUnique<FScopedTransaction>(
+		TEXT("SplitClimbMapEditor"),
+		NSLOCTEXT("SplitClimbMapEditor", "MoveGripBlockTransaction", "SplitClimb 抓握区块 转移"),
+		Pending[0].Hold);
+	if (!Transaction.IsValid() || !Transaction->IsOutstanding())
+	{
+		Transaction.Reset();
+		return TEXT("转移失败：事务开启失败");
+	}
+
+	// どれか 1 点でも想定外の失敗をしたら以降の点を中止し、今回は全件を取り消す
+	int32 OkCount = 0;
+	for (const FPendingBlockMove& Move : Pending)
+	{
+		AActor* HoldActor = Move.Hold;
+		HoldActor->Modify();
+		// 既定（無効 GUID）へは区块タグを除去、明示区块へは前置詞タグ 1 件を書き込む
+		LeeClimbSurfaceBake::SetHoldBlockId(HoldActor, TargetBlockId);
+		FString ProjectMessage;
+		if (!LeeClimbSurfaceBake::ProjectToPlane(HoldActor, TargetX, Move.Vertices, ProjectMessage))
+		{
+			//（FScopedTransaction::Cancel は記録を失うだけで対象を復元しないため使わない）
+			Transaction.Reset();
+			GEditor->UndoTransaction(/*bPollForCompletion*/ false);
+			NotifyChanged();
+			InvalidateAllLevelViewports();
+			return FString::Printf(TEXT("转移失败：[%s] 投影失败，已回滚本次全部转移：%s"),
+				*HoldActor->GetActorLabel(), *ProjectMessage);
+		}
+		++OkCount;
+	}
+
+	// 成功：旧検査結果を破棄してから更新する（古い X の診断を残さない）
+	LastCheck = LeeMapEditor::FLeeCheckResult();
+	NotifyChanged();
+	InvalidateAllLevelViewports();
+
+	FString Summary = FString::Printf(TEXT("已把 %d 个抓点转到%s（%s，X = %.2f cm）"),
+		OkCount,
+		TargetBlockId.IsValid() ? TEXT("活动区块") : TEXT("默认段"),
+		*XSource, TargetX);
+	if (SkippedCount > 0)
+	{
+		Summary += FString::Printf(TEXT("；%d 个已在同区块，跳过"), SkippedCount);
+	}
+	return Summary;
+}
+
+FString FLeeMapEditorTool::SetActiveGripBlockDepth(double InDepth)
+{
+	if (!FMath::IsFinite(InDepth))
+	{
+		return TEXT("调整失败：深度值无效");
+	}
+	ULevel* Level = GetLeeBlockEditorLevelSafe();
+	if (!Level)
+	{
+		return TEXT("调整失败：没有可编辑的关卡");
+	}
+
+	// 既定（無効 GUID）は投票で決まるため手動変更は不可。明示区块だけを対象にする
+	const FGuid BlockId = GetActiveGripBlockId();
+	if (!BlockId.IsValid())
+	{
+		return TEXT("调整失败：当前为默认段，默认深度由抓点投票决定；请先选择一个显式区块");
+	}
+	ATargetPoint* Marker = LeeClimbSurfaceBake::FindGripBlockMarker(Level, BlockId);
+	if (!Marker)
+	{
+		return TEXT("调整失败：活动区块的标记不存在");
+	}
+	const FVector MarkerLocation = Marker->GetActorLocation();
+
+	// 深度が現状と同じなら何もしない（トランザクションも開かない）
+	if (FMath::IsNearlyEqual(InDepth, MarkerLocation.X))
+	{
+		return FString::Printf(TEXT("区块 [%s] 已在深度 %.2f cm，无需调整"), *Marker->GetActorLabel(), InDepth);
+	}
+
+	// 事前検査：この区块のメンバー抓点の幾何を先に取得してキャッシュする
+	struct FPendingBlockMember
+	{
+		AActor* Hold;                 //!< 対象メンバー抓点
+		TArray<FVector> Vertices;     //!< 投影用のキャッシュ済み世界三角形
+	};
+	TArray<FPendingBlockMember> Pending;
+	for (AActor* Actor : Level->Actors)
+	{
+		if (!LeeClimbSurfaceBake::IsHoldActor(Actor))
+		{
+			continue;
+		}
+		const TOptional<FGuid> MemberId = LeeClimbSurfaceBake::ReadHoldBlockId(Actor);
+		if (!MemberId.IsSet() || MemberId.GetValue() != BlockId)
+		{
+			continue;
+		}
+		TArray<FVector> Vertices;
+		FString GeometryMessage;
+		if (!CollectHoldGeometryForBlock(Actor, Vertices, GeometryMessage))
+		{
+			return FString::Printf(TEXT("调整失败：[%s] %s"), *Actor->GetActorLabel(), *GeometryMessage);
+		}
+		FPendingBlockMember& NewMember = Pending.AddDefaulted_GetRef();
+		NewMember.Hold = Actor;
+		NewMember.Vertices = MoveTemp(Vertices);
+	}
+	// メンバーが 0 件でもマーカー移動自体は行う（この後の共通経路で処理する）
+
+	// ---- ここから書き込み：単一トランザクション（想定外失敗は正常に閉じてから Undo で戻す） ----
+	// トランザクションの多重開始は拒否する
+	if (GEditor->IsTransactionActive())
+	{
+		return TEXT("调整失败：编辑器已在其他事务中，请先结束当前操作");
+	}
+	TUniquePtr<FScopedTransaction> Transaction = MakeUnique<FScopedTransaction>(
+		TEXT("SplitClimbMapEditor"),
+		NSLOCTEXT("SplitClimbMapEditor", "GripBlockDepthTransaction", "SplitClimb 抓握区块 深度"),
+		Marker);
+	if (!Transaction.IsValid() || !Transaction->IsOutstanding())
+	{
+		Transaction.Reset();
+		return TEXT("调整失败：事务开启失败");
+	}
+
+	// マーカーの位置 X だけを変更（Y/Z は保持）。移動が拒否されたらここまでを取り消す
+	Marker->Modify();
+	if (!Marker->SetActorLocation(FVector(InDepth, MarkerLocation.Y, MarkerLocation.Z)))
+	{
+		//（FScopedTransaction::Cancel は記録を失うだけで対象を復元しないため使わない）
+		Transaction.Reset();
+		GEditor->UndoTransaction(/*bPollForCompletion*/ false);
+		return FString::Printf(TEXT("调整失败：区块标记 [%s] 的移动被拒绝，已回滚本次调整"),
+			*Marker->GetActorLabel());
+	}
+
+	// この区块のメンバーだけを再投影（既に空面の抓点は空のまま保たれる）。
+	// どれか 1 点でも想定外の失敗をしたら以降を中止し、今回は全件を取り消す
+	int32 OkCount = 0;
+	for (const FPendingBlockMember& Member : Pending)
+	{
+		Member.Hold->Modify();
+		FString ProjectMessage;
+		if (!LeeClimbSurfaceBake::ProjectToPlane(Member.Hold, InDepth, Member.Vertices, ProjectMessage))
+		{
+			Transaction.Reset();
+			GEditor->UndoTransaction(/*bPollForCompletion*/ false);
+			NotifyChanged();
+			InvalidateAllLevelViewports();
+			return FString::Printf(TEXT("调整失败：[%s] 投影失败，已回滚本次调整：%s"),
+				*Member.Hold->GetActorLabel(), *ProjectMessage);
+		}
+		++OkCount;
+	}
+
+	// 成功：旧検査結果を破棄してから更新する（古い X の診断を残さない）
+	LastCheck = LeeMapEditor::FLeeCheckResult();
+	NotifyChanged();
+	InvalidateAllLevelViewports();
+
+	LastNoticeMessage.Reset();
+	return FString::Printf(TEXT("已调整区块 [%s] 深度到 %.2f cm，成员 %d / %d 个投影完成"),
+		*Marker->GetActorLabel(), InDepth, OkCount, Pending.Num());
+}
+// 2026.12.05 李奕勋 end
 
 void FLeeMapEditorTool::NotifyChanged()
 {

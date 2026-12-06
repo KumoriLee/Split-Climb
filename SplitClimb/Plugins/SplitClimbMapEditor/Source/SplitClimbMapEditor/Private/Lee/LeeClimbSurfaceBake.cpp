@@ -21,11 +21,93 @@
 #include "Misc/CString.h"
 #include "UObject/Object.h"
 // 2026.12.05 李奕勋 end
+// 2026.12.05 李奕勋 start
+// ブロック マーカー（ATargetPoint）の判定とブロック ID タグ（FGuid）の解析に使う
+#include "Engine/TargetPoint.h"
+#include "Misc/Guid.h"
+// 2026.12.05 李奕勋 end
 
 const FName LeeClimbSurfaceBake::SurfaceTag(TEXT("LeeClimbSurfaceBake"));
 // 2026.12.05 李奕勋 start
 const FName LeeClimbSurfaceBake::PlaneTag(TEXT("LeeClimbGripPlane"));
 const FName LeeClimbSurfaceBake::PlaneXTagPrefix(TEXT("LeeClimbGripPlaneX="));
+// 2026.12.05 李奕勋 end
+// 2026.12.05 李奕勋 start
+const FName LeeClimbSurfaceBake::BlockMarkerTag(TEXT("LeeClimbGripBlock"));
+const FString LeeClimbSurfaceBake::BlockMemberTagPrefix(TEXT("LeeClimbGripBlock="));
+
+TOptional<FGuid> LeeClimbSurfaceBake::ReadHoldBlockId(const AActor* Hold)
+{
+	if (!Hold)
+	{
+		return TOptional<FGuid>();
+	}
+
+	for (const FName& Tag : Hold->Tags)
+	{
+		const FString TagString = Tag.ToString();
+		if (!TagString.StartsWith(BlockMemberTagPrefix))
+		{
+			continue;
+		}
+
+		FGuid Parsed;
+		if (!FGuid::ParseExact(TagString.Mid(BlockMemberTagPrefix.Len()), EGuidFormats::Digits, Parsed)
+			|| !Parsed.IsValid())
+		{
+			// タグはあるが GUID として不正：設定済みの無効 FGuid を返す
+			return TOptional<FGuid>(FGuid());
+		}
+		return TOptional<FGuid>(Parsed);
+	}
+
+	return TOptional<FGuid>();
+}
+
+void LeeClimbSurfaceBake::SetHoldBlockId(AActor* Hold, const FGuid& BlockId)
+{
+	if (!Hold)
+	{
+		return;
+	}
+
+	Hold->Modify();
+
+	const FString Prefix = BlockMemberTagPrefix;
+	Hold->Tags.RemoveAll([&Prefix](const FName& Tag)
+	{
+		return Tag.ToString().StartsWith(Prefix);
+	});
+
+	// 無効な BlockId は「既定（タグなし）」を表す。等値済みかの事前判定は呼び出し側で行う。
+	if (BlockId.IsValid())
+	{
+		Hold->Tags.Add(FName(*FString(BlockMemberTagPrefix + BlockId.ToString(EGuidFormats::Digits))));
+	}
+}
+
+ATargetPoint* LeeClimbSurfaceBake::FindGripBlockMarker(ULevel* Level, const FGuid& BlockId)
+{
+	if (!Level || !BlockId.IsValid())
+	{
+		return nullptr;
+	}
+
+	for (AActor* Actor : Level->Actors)
+	{
+		ATargetPoint* Marker = Cast<ATargetPoint>(Actor);
+		if (!Marker || !Marker->bIsEditorOnlyActor || !Marker->ActorHasTag(BlockMarkerTag))
+		{
+			continue;
+		}
+		if (Marker->GetActorGuid() == BlockId)
+		{
+			return Marker;
+		}
+	}
+
+	return nullptr;
+}
 // 2026.12.05 李奕勋 end
 
 namespace
@@ -511,6 +593,13 @@ namespace
 				{
 					continue;
 				}
+				// 2026.12.05 李奕勋 start
+				// ブロック ID タグ付きの抓点は既定（無タグ）の起步抓点候補から除外する
+				if (Plan.Hold.IsValid() && LeeClimbSurfaceBake::ReadHoldBlockId(Plan.Hold.Get()).IsSet())
+				{
+					continue;
+				}
+				// 2026.12.05 李奕勋 end
 				const FVector ToHold = Plan.BoxCenter - StartLocation;
 				if (FVector::DotProduct(ToHold, StartForward) <= 0.0)
 				{
@@ -534,6 +623,13 @@ namespace
 				{
 					continue;
 				}
+				// 2026.12.05 李奕勋 start
+				// こちらのフォールバック候補もタグ付き抓点を除外する
+				if (Plan.Hold.IsValid() && LeeClimbSurfaceBake::ReadHoldBlockId(Plan.Hold.Get()).IsSet())
+				{
+					continue;
+				}
+				// 2026.12.05 李奕勋 end
 				FCandidate& Candidate = Candidates.AddDefaulted_GetRef();
 				Candidate.Index = Index;
 				Candidate.Key0 = QuantizeKey(Plan.BoxCenter.Z);
@@ -889,17 +985,35 @@ bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString
 		return false;
 	}
 
+	// 2026.12.05 李奕勋 start
+	//int32 StoredHoldCount = 0;
+	//if (!ResolveLevelPlaneX(Hold->GetWorld(), PlaneX, PlaneSource, StoredHoldCount))
+	//{
+	//	if (WorldVertices.Num() == 0)
+	//	{
+	//		return ClearHoldSurfaces(Hold, OutMessage, ClipMessage);
+	//	}
+	//	PlaneX = ComputeRepresentativePlaneX(WorldVertices, GetHoldBox(Hold)->GetComponentLocation());
+	//}
+	// ブロックタグ有りならマーカー X、無ければレベルの既定投票を使う。
+	// タグ有りで解決失敗のときは即時 false（旧面は保持）。既定は従来どおり最初の抓点/クリア。
 	double PlaneX = 0.0;
 	FString PlaneSource;
-	int32 StoredHoldCount = 0;
-	if (!ResolveLevelPlaneX(Hold->GetWorld(), PlaneX, PlaneSource, StoredHoldCount))
+	const bool bHasBlockTag = ReadHoldBlockId(Hold).IsSet();
+	if (!ResolveHoldPlaneX(Hold, PlaneX, PlaneSource))
 	{
+		if (bHasBlockTag)
+		{
+			OutMessage = PlaneSource;
+			return false;
+		}
 		if (WorldVertices.Num() == 0)
 		{
 			return ClearHoldSurfaces(Hold, OutMessage, ClipMessage);
 		}
 		PlaneX = ComputeRepresentativePlaneX(WorldVertices, GetHoldBox(Hold)->GetComponentLocation());
 	}
+	// 2026.12.05 李奕勋 end
 
 	if (!ProjectToPlane(Hold, PlaneX, WorldVertices, OutMessage))
 	{
@@ -1156,12 +1270,24 @@ bool LeeClimbSurfaceBake::BakeToLevelPlane(AActor* Hold, const bool bPreferSaved
 	// 無ければこの抓点のソースから決める（レベルの最初の抓点）
 	double PlaneX = 0.0;
 	FString PlaneSource;
-	int32 StoredHoldCount = 0;
 	// 2026.12.05 李奕勋 start
-	//if (!ResolveLevelPlaneX(HoldWorld, PlaneX, PlaneSource, StoredHoldCount))
-	if (!ResolveLevelPlaneX(Hold->GetWorld(), PlaneX, PlaneSource, StoredHoldCount))
+	//int32 StoredHoldCount = 0;
+	////if (!ResolveLevelPlaneX(HoldWorld, PlaneX, PlaneSource, StoredHoldCount))
+	//if (!ResolveLevelPlaneX(Hold->GetWorld(), PlaneX, PlaneSource, StoredHoldCount))
+	// ブロックタグ有りならマーカー X、無ければレベルの既定投票を使う。
+	// タグ有りで解決失敗のときは即時 false（旧面は保持）。既定は従来どおり最初の抓点/クリア。
+	const bool bHasBlockTag = ReadHoldBlockId(Hold).IsSet();
+	if (!ResolveHoldPlaneX(Hold, PlaneX, PlaneSource))
 	// 2026.12.05 李奕勋 end
 	{
+		// 2026.12.05 李奕勋 start
+		// タグ有りで解決失敗：旧面を保持したまま即時失敗する
+		if (bHasBlockTag)
+		{
+			OutMessage = PlaneSource;
+			return false;
+		}
+		// 2026.12.05 李奕勋 end
 		if (!Plan.bHasGeometry)
 		{
 			// 平面 X もソースも無い：面を消して掴めなくする
@@ -1208,8 +1334,16 @@ bool LeeClimbSurfaceBake::FMigrationPlan::NeedsChanges() const
 	}
 	for (const FHoldPlan& Plan : Holds)
 	{
-		//if (!Plan.bRejected)
-		if ((bPlaneXResolved && !Plan.bRejected) || HasGripCollision(Plan.Hold.Get()))
+		//if ((bPlaneXResolved && !Plan.bRejected) || HasGripCollision(Plan.Hold.Get()))
+		// 2026.12.05 李奕勋 start
+		// タグ解決失敗の保持項は書き込み対象外。全局 bPlaneXResolved の代わりに
+		// 各点の TargetPlaneX（既定段の自動値も配布済み）で判断する。空点の診断は従来どおり。
+		if (Plan.bKeepExistingCollision)
+		{
+			continue;
+		}
+		if ((Plan.TargetPlaneX.IsSet() && !Plan.bRejected) || HasGripCollision(Plan.Hold.Get()))
+		// 2026.12.05 李奕勋 end
 		{
 			return true;
 		}
@@ -1251,16 +1385,54 @@ bool LeeClimbSurfaceBake::BuildLevelPlan(UWorld* World, const bool bForceRebakeA
 			continue;
 		}
 
-		if (!bForceRebakeAll && bStoredResolved && IsPlaneUpToDate(Actor, BoxComp, StoredPlaneX))
-		{
-			++OutPlan.UpToDateCount;
-			continue;
-		}
-
+		// 2026.12.05 李奕勋 start
+		//if (!bForceRebakeAll && bStoredResolved && IsPlaneUpToDate(Actor, BoxComp, StoredPlaneX))
+		//{
+		//	++OutPlan.UpToDateCount;
+		//	continue;
+		//}
+		//
+		//FHoldPlan Plan;
+		//Plan.Hold = Actor;
+		//Plan.Label = Actor->GetActorLabel();
+		//Plan.BoxCenter = BoxComp->GetComponentLocation();
+		//CollectPlanGeometry(Actor, bPreferSavedGeometry, Plan);
+		//OutPlan.Holds.Add(MoveTemp(Plan));
+		// 各点の目標 X を先に決める:タグ付きは ResolveHoldPlaneX（マーカー X、失敗は保持項）、
+		// 無タグは既定投票 StoredPlaneX（未解決なら空のまま自動基準へ委ねる）。
 		FHoldPlan Plan;
 		Plan.Hold = Actor;
 		Plan.Label = Actor->GetActorLabel();
 		Plan.BoxCenter = BoxComp->GetComponentLocation();
+
+		const TOptional<FGuid> BlockId = ReadHoldBlockId(Actor);
+		if (BlockId.IsSet())
+		{
+			double TargetX = 0.0;
+			FString TargetSource;
+			if (!ResolveHoldPlaneX(Actor, TargetX, TargetSource))
+			{
+				// マーカー無し／位置不正:既存の衝突面を一切触らない保持項として登録する
+				Plan.bKeepExistingCollision = true;
+				Plan.Source = TargetSource;
+				OutPlan.Holds.Add(MoveTemp(Plan));
+				continue;
+			}
+			Plan.TargetPlaneX = TargetX;
+		}
+		else if (bStoredResolved)
+		{
+			Plan.TargetPlaneX = StoredPlaneX;
+		}
+
+		// IsPlaneUpToDate は各点の目標 X（既定段は StoredPlaneX、タグ付きはマーカー X）と比較する
+		if (!bForceRebakeAll && Plan.TargetPlaneX.IsSet() && IsPlaneUpToDate(Actor, BoxComp, *Plan.TargetPlaneX))
+		{
+			++OutPlan.UpToDateCount;
+			continue;
+		}
+		// 2026.12.05 李奕勋 end
+
 		CollectPlanGeometry(Actor, bPreferSavedGeometry, Plan);
 		OutPlan.Holds.Add(MoveTemp(Plan));
 	}
@@ -1282,6 +1454,21 @@ bool LeeClimbSurfaceBake::BuildLevelPlan(UWorld* World, const bool bForceRebakeA
 			OutPlan.PlaneX = ComputeRepresentativePlaneX(StartPlan.WorldVertices, StartPlan.BoxCenter);
 			OutPlan.PlaneSource = FString::Printf(TEXT("自动基准：%s（起步抓点中心最近的岩面）"), *StartPlan.Label);
 		}
+
+		// 2026.12.05 李奕勋 start
+		// 自動既定値を「未解決（TargetPlaneX 空）かつ保持項でない」計画項だけへ配る。
+		// タグ付きは各自のマーカー X を持ち、失敗保持項は触らないため対象外。
+		if (OutPlan.bPlaneXResolved)
+		{
+			for (FHoldPlan& Plan : OutPlan.Holds)
+			{
+				if (!Plan.TargetPlaneX.IsSet() && !Plan.bKeepExistingCollision)
+				{
+					Plan.TargetPlaneX = OutPlan.PlaneX;
+				}
+			}
+		}
+		// 2026.12.05 李奕勋 end
 	}
 	return true;
 }
@@ -1305,6 +1492,16 @@ bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEd
 		Item.Hold = Plan.Hold;
 		Item.Label = Plan.Label;
 
+		// 2026.12.05 李奕勋 start
+		// タグ解決失敗の保持項を最初に処理する:既存の衝突面には一切触れず、失敗として記録するだけ。
+		if (Plan.bKeepExistingCollision)
+		{
+			++OutResult.FailedCount;
+			Item.Message = Plan.Source;
+			continue;
+		}
+		// 2026.12.05 李奕勋 end
+
 		AActor* Hold = Plan.Hold.Get();
 		//if (Plan.bRejected || !IsValid(Hold))
 		if (!IsValid(Hold))
@@ -1313,7 +1510,11 @@ bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEd
 			Item.Message = Plan.Source;
 			continue;
 		}
-		if (Plan.bRejected || !InPlan.bPlaneXResolved)
+		//if (Plan.bRejected || !InPlan.bPlaneXResolved)
+		// 2026.12.05 李奕勋 start
+		// 書き込み可能判定は各点の TargetPlaneX で行う（既定段の自動配布値を含む）
+		if (Plan.bRejected || !Plan.TargetPlaneX.IsSet())
+		// 2026.12.05 李奕勋 end
 		{
 			++OutResult.FailedCount;
 			Item.Message = Plan.Source;
@@ -1326,7 +1527,10 @@ bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEd
 		}
 
 		FString Message;
-		if (ProjectToPlane(Hold, InPlan.PlaneX, Plan.WorldVertices, Message))
+		//if (ProjectToPlane(Hold, InPlan.PlaneX, Plan.WorldVertices, Message))
+		// 2026.12.05 李奕勋 start
+		if (ProjectToPlane(Hold, *Plan.TargetPlaneX, Plan.WorldVertices, Message))
+		// 2026.12.05 李奕勋 end
 		{
 			Item.bOk = true;
 			Item.bChanged = true;
@@ -1342,13 +1546,94 @@ bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEd
 	return true;
 }
 
+// 2026.12.05 李奕勋 start
 bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
+{
+	// 既定（ブロックタグ無し抓点のみ）の投票 ResolveDefaultBlockPlaneX への窓口。
+	// ワールドからレベルへ詰め替えるだけ。タグ付き抓点は既定投票から除外される。
+	ULevel* Level = World ? World->GetCurrentLevel() : nullptr;
+	return ResolveDefaultBlockPlaneX(Level, OutPlaneX, OutSource, OutHoldCount);
+}
+
+// 旧実装（投票本体）。ULevel* 版の ResolveDefaultBlockPlaneX へ移したため退避（元コードは消さない）。
+//bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
+//{
+//	OutPlaneX = 0.0;
+//	OutSource.Reset();
+//	OutHoldCount = 0;
+//
+//	ULevel* Level = World ? World->GetCurrentLevel() : nullptr;
+//	if (!Level)
+//	{
+//		return false;
+//	}
+//
+//	struct FPlaneXEntry
+//	{
+//		double PlaneX = 0.0; //!< 平面 X（cm）
+//		int32 Count = 0;     //!< この値を保存している抓点数
+//	};
+//	TArray<FPlaneXEntry> Entries;
+//	int32 StoredHoldCount = 0;
+//	for (AActor* Actor : Level->Actors)
+//	{
+//		if (!IsHoldActor(Actor))
+//		{
+//			continue;
+//		}
+//		double StoredPlaneX = 0.0;
+//		if (!GetStoredPlaneX(Actor, StoredPlaneX))
+//		{
+//			continue;
+//		}
+//		++StoredHoldCount;
+//
+//		bool bMerged = false;
+//		for (FPlaneXEntry& Entry : Entries)
+//		{
+//			if (FMath::Abs(Entry.PlaneX - StoredPlaneX) <= PlaneXTolerance)
+//			{
+//				++Entry.Count;
+//				bMerged = true;
+//				break;
+//			}
+//		}
+//		if (!bMerged)
+//		{
+//			FPlaneXEntry& NewEntry = Entries.AddDefaulted_GetRef();
+//			NewEntry.PlaneX = StoredPlaneX;
+//			NewEntry.Count = 1;
+//		}
+//	}
+//
+//	if (Entries.Num() == 0)
+//	{
+//		return false;
+//	}
+//
+//	// 最も多くの抓点が共有する値。同数なら値が小さい方（結果が決定的に定まる）
+//	const FPlaneXEntry* BestEntry = &Entries[0];
+//	for (const FPlaneXEntry& Entry : Entries)
+//	{
+//		if (Entry.Count > BestEntry->Count
+//			|| (Entry.Count == BestEntry->Count && Entry.PlaneX < BestEntry->PlaneX))
+//		{
+//			BestEntry = &Entry;
+//		}
+//	}
+//
+//	OutPlaneX = BestEntry->PlaneX;
+//	OutHoldCount = StoredHoldCount;
+//	OutSource = FString::Printf(TEXT("已保存抓点（%d / %d 个抓点共用，X = %.2f cm）"), BestEntry->Count, StoredHoldCount, OutPlaneX);
+//	return true;
+//}
+
+bool LeeClimbSurfaceBake::ResolveDefaultBlockPlaneX(ULevel* Level, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
 {
 	OutPlaneX = 0.0;
 	OutSource.Reset();
 	OutHoldCount = 0;
 
-	ULevel* Level = World ? World->GetCurrentLevel() : nullptr;
 	if (!Level)
 	{
 		return false;
@@ -1364,6 +1649,11 @@ bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, F
 	for (AActor* Actor : Level->Actors)
 	{
 		if (!IsHoldActor(Actor))
+		{
+			continue;
+		}
+		// ブロック ID タグ付きの抓点（無効 GUID の設定済み値を含む）は既定投票から除外する
+		if (ReadHoldBlockId(Actor).IsSet())
 		{
 			continue;
 		}
@@ -1413,6 +1703,80 @@ bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, F
 	OutSource = FString::Printf(TEXT("已保存抓点（%d / %d 个抓点共用，X = %.2f cm）"), BestEntry->Count, StoredHoldCount, OutPlaneX);
 	return true;
 }
+// 2026.12.05 李奕勋 end
+
+// 2026.12.05 李奕勋 start
+bool LeeClimbSurfaceBake::ResolveHoldPlaneX(AActor* Hold, double& OutPlaneX, FString& OutSource)
+{
+	OutPlaneX = 0.0;
+	OutSource.Reset();
+
+	const TOptional<FGuid> BlockId = ReadHoldBlockId(Hold);
+	if (!BlockId.IsSet())
+	{
+		// タグ無し：レベルの既定投票に従う（旧入口 ResolveLevelPlaneX と同じ結果になる）
+		int32 DefaultHoldCount = 0;
+		return ResolveDefaultBlockPlaneX(Hold ? Hold->GetLevel() : nullptr, OutPlaneX, OutSource, DefaultHoldCount);
+	}
+
+	// タグ有り：同じレベルのブロック マーカーから平面 X を取る
+	ATargetPoint* Marker = FindGripBlockMarker(Hold ? Hold->GetLevel() : nullptr, *BlockId);
+	if (!Marker)
+	{
+		OutSource = FString::Printf(TEXT("烘焙失败：抓点属于区块 %s，但所在关卡中没有对应的目标点标记"), *BlockId->ToString());
+		return false;
+	}
+
+	const double MarkerX = Marker->GetActorLocation().X;
+	if (!FMath::IsFinite(MarkerX))
+	{
+		OutSource = FString::Printf(TEXT("烘焙失败：区块 %s 的目标点标记位置 X 无效"), *BlockId->ToString());
+		return false;
+	}
+
+	OutPlaneX = MarkerX;
+	OutSource = FString::Printf(TEXT("区块标记（BlockId=%s，X = %.2f cm）"), *BlockId->ToString(), MarkerX);
+	return true;
+}
+
+bool LeeClimbSurfaceBake::TryReadRepresentativeRockX(AActor* Hold, double& OutPlaneX, FString& OutSource)
+{
+	OutPlaneX = 0.0;
+	OutSource.Reset();
+
+	UBoxComponent* BoxComp = GetHoldBox(Hold);
+	if (!BoxComp)
+	{
+		OutSource = TEXT("读取失败：抓点缺少 UBoxComponent 盒体");
+		return false;
+	}
+
+	UStaticMeshComponent* Rock = ResolveAttachRock(Hold);
+	if (!Rock)
+	{
+		OutSource = TEXT("读取失败：抓点未贴附到岩体（AttachParent 不是静态网格组件）");
+		return false;
+	}
+
+	TArray<FVector> WorldVertices;
+	FString ClipMessage;
+	if (!ClipRockToWorld(Hold, Rock, WorldVertices, ClipMessage))
+	{
+		OutSource = ClipMessage;
+		return false;
+	}
+	if (WorldVertices.Num() == 0)
+	{
+		// 非空の裁切結果が無い場合は失敗扱い（代表 X を決められない）
+		OutSource = TEXT("读取失败：岩体裁切结果为空，没有可用的代表 X");
+		return false;
+	}
+
+	OutPlaneX = ComputeRepresentativePlaneX(WorldVertices, BoxComp->GetComponentLocation());
+	OutSource = FString::Printf(TEXT("岩体裁切代表 X（%d 个三角形，X = %.2f cm）"), WorldVertices.Num() / 3, OutPlaneX);
+	return true;
+}
+// 2026.12.05 李奕勋 end
 
 bool LeeClimbSurfaceBake::GetStoredPlaneX(AActor* Hold, double& OutPlaneX)
 {

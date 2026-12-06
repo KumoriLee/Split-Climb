@@ -1,6 +1,14 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
+// 2026.12.05 李奕勋 start
+// 抓握区块の ID（FGuid）と既定深度（TOptional<double>）の保持に使う
+#include "Misc/Guid.h"
+#include "Misc/Optional.h"
+// FSelfRegisteringEditorUndoClient の継承に完全型が必要（cpp 側から移動）
+#include "EditorUndoClient.h"
+#include "Math/Box2D.h"
+// 2026.12.05 李奕勋 end
 #include "UObject/GCObject.h"
 #include "Templates/SharedPointer.h"
 
@@ -32,7 +40,11 @@ struct FLeeRockAssetEntry;
  *        プレビューはアクタを一切レベルへ生成せず、モードの Render / DrawHUD による描画のみで行う。
  *        レベルへの生成・変更は Apply 実行時のみ、単一のトランザクションとして行う。
  */
-class FLeeMapEditorTool : public FGCObject, public TSharedFromThis<FLeeMapEditorTool>
+// 2026.12.05 李奕勋 start
+//class FLeeMapEditorTool : public FGCObject, public TSharedFromThis<FLeeMapEditorTool>
+// Undo/Redo 後に視口・パネル・旧検査結果を更新するため、エディタ Undo クライアントとして自己登録する
+class FLeeMapEditorTool : public FGCObject, public FSelfRegisteringEditorUndoClient, public TSharedFromThis<FLeeMapEditorTool>
+// 2026.12.05 李奕勋 end
 {
 public:
 	/** @brief コンストラクタ。切図・PIE イベントを購読する。 */
@@ -47,6 +59,15 @@ public:
 	{
 		return TEXT("FLeeMapEditorTool");
 	}
+
+	// 2026.12.05 李奕勋 start
+	//~ FEditorUndoClient（FSelfRegisteringEditorUndoClient 経由で自動登録）
+	/** @brief Undo 実行後：無効参照の掃除・旧検査結果の破棄・視口とパネルの更新。 */
+	virtual void PostUndo(bool bSuccess) override;
+
+	/** @brief Redo 実行後：PostUndo と同じ更新を行う。 */
+	virtual void PostRedo(bool bSuccess) override;
+	// 2026.12.05 李奕勋 end
 
 	/** @brief 状態変化通知（パネル UI の更新用）。 */
 	FLeeToolStateChanged OnStateChanged;
@@ -459,7 +480,33 @@ private:
 	 * @param OutTriangles 収集した三角形（予算打ち切りあり）。
 	 * @return 有効な平面頂点が 1 つでもあり範囲が確定した場合 true。
 	 */
-	bool CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVector2D& OutMaxYz, TArray<FLeeRoutePlaneProjTriangle>& OutTriangles);
+	// 2026.12.05 李奕勋 start
+	//（抓握区块ごとの分組表示へ置き換え。元のコードは消さない）
+	//bool CollectRoutePlanePreviewData(FVector2D& OutMinYz, FVector2D& OutMaxYz, TArray<FLeeRoutePlaneProjTriangle>& OutTriangles);
+
+	/**
+	 * @brief 抓握区块（または既定＝無タグ・孤立旧面）ごとのプレビューデータ 1 組分。
+	 *        深度はその組の実頂点 X、範囲はその組の三角形だけの YZ 包囲箱。
+	 *        同じ X でも別区块は組を共有しない（範囲も別々に描く）。
+	 */
+	struct FLeeRoutePlanePreviewGroup
+	{
+		TOptional<FGuid> BlockId;                     //!< 所属区块（空＝既定／無タグ）
+		double PlaneX = 0.0;                          //!< この組の実深度（cm）
+		FBox2D YzBounds = FBox2D(ForceInit);          //!< この組の実頂点の YZ 包囲箱（cm）
+		TArray<FLeeRoutePlaneProjTriangle> Triangles; //!< ライン描画用の実頂点三角形
+		bool bHasVertices = false;                    //!< 1 つでも実頂点を読めたか
+	};
+
+	/**
+	 * @brief 現在レベルの実抓点を 1 週で走査し、烘焙済み抓握平面を所属区块と実深度ごとに分組して収集する。
+	 *        頂点は ReadPlaneWorldTriangles の実値（面は YZ 平行なので各組の X は単一値）、
+	 *        分組は区块 ID ＋ PlaneXTolerance。固定予算内でライン用三角形を集める（包囲箱は全頂点から求める）。
+	 * @param OutGroups 収集した組の配列（予算打ち切りあり）。
+	 * @return 有効な平面頂点が 1 つでもある場合 true。
+	 */
+	bool CollectRoutePlanePreviewData(TArray<FLeeRoutePlanePreviewGroup>& OutGroups);
+	// 2026.12.05 李奕勋 end
 
 	/**
 	 * @brief 収集済みデータから平面 X 上の青グリッド・外枠・烘焙面のラインを描く。
@@ -570,6 +617,70 @@ public:
 	/** @brief 編集対象の元姿勢（編集時のゴースト表示用）。 */
 	bool GetEditTargetOriginalTransform(FTransform& OutTransform) const { OutTransform = EditTargetOriginalTransform; return EditTarget.IsValid(); }
 
+	// 2026.12.05 李奕勋 start
+	// ---------------------------------------------------------------
+	// 抓握区块（Slate パネルから呼ぶ固定インターフェース）
+	// ---------------------------------------------------------------
+
+	/**
+	 * @brief 抓握区块 1 件分の情報。無効な Id は既定（区块なし）を表す。
+	 */
+	struct FGripBlockOption
+	{
+		FGuid Id;                 //!< 区块 ID（無効 GUID = 既定）
+		FString Name;             //!< 表示名（マーカーの ActorLabel など）
+		TOptional<double> PlaneX; //!< 区块の基準 X（cm）。未解決は空
+	};
+
+	/**
+	 * @brief 現在のレベルの抓握区块一覧を列挙する（先頭は必ず既定項）。
+	 *        既定項の深度は無タグ抓点の投票（ResolveDefaultBlockPlaneX）、
+	 *        明示項は EditorOnly の ATargetPoint マーカーの位置 X。
+	 * @param OutBlocks 列挙結果（既定項を含む）。
+	 */
+	void GetGripBlocks(TArray<FGripBlockOption>& OutBlocks) const;
+
+	/**
+	 * @brief 現在選択中の抓握区块 ID を返す（無効 GUID = 既定）。
+	 *        同層にマーカーが存在しない場合は既定（無効 GUID）へ読み替えて返す。
+	 * @return 検証済みの区块 ID。
+	 */
+	FGuid GetActiveGripBlockId() const;
+
+	/**
+	 * @brief 抓握区块を選択する（無効 GUID で既定へ戻す）。
+	 * @param InId 選択する区块 ID。
+	 */
+	void SetActiveGripBlockId(const FGuid& InId);
+
+	/**
+	 * @brief 抓握区块の状態文を返す（現在の区块・焦点抓点の所属・失效参照の集計）。
+	 * @return パネル表示用の状態文。
+	 */
+	FString GetGripBlockStatus() const;
+
+	/**
+	 * @brief 選択中の抓点 1 件から新しい抓握区块（EditorOnly の ATargetPoint マーカー）を作成する。
+	 *        代表 X は実岩面から取り、抓点を新区块へ書き込み・投影したうえで新区块を活動化する。
+	 * @return 結果の説明文（失敗時は理由）。
+	 */
+	FString CreateGripBlockFromSelection();
+
+	/**
+	 * @brief 選択中の抓点を活動区块へ移す。既定（無効 GUID）へは区块タグを除去して既定 X へ投影する。
+	 * @return 結果の説明文。
+	 */
+	FString MoveSelectedHoldsToActiveGripBlock();
+
+	/**
+	 * @brief 活動中の明示区块の深度（世界 X）を変更し、その区块のメンバー抓点だけを再投影する。
+	 *        既定（無効 GUID）が活動中の場合は拒否する。
+	 * @param InDepth 新しい平面の世界 X（cm）。
+	 * @return 結果の説明文。
+	 */
+	FString SetActiveGripBlockDepth(double InDepth);
+	// 2026.12.05 李奕勋 end
+
 private:
 	// モード・拾取状態
 	bool bModeActive = false;                              //!< エディタモード有効フラグ
@@ -627,6 +738,10 @@ private:
 	// 2026.12.05 李奕勋 start
 	TObjectPtr<UStaticMesh> DecorationMesh = nullptr;      //!< 選択中の装飾用静的メッシュ
 	FString LastNoticeMessage;                             //!< 直近の操作拒否・警告メッセージ（状態欄表示用）
+	// 2026.12.05 李奕勋 end
+
+	// 2026.12.05 李奕勋 start
+	FGuid ActiveGripBlockId;                               //!< 現在の抓握区块（無効 GUID = 既定）。取得時は同層マーカーを検証
 	// 2026.12.05 李奕勋 end
 
 	// イベント購読ハンドル

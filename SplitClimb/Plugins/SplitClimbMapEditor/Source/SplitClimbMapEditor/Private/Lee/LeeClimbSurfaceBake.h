@@ -5,12 +5,22 @@
 // 移行・再烘焙の集計（LeeMapEditor::FLeeGripPlaneMigrateResult）をこのクラスで返すため
 #include "Lee/LeeMapEditorTypes.h"
 // 2026.12.05 李奕勋 end
+// 2026.12.05 李奕勋 start
+// 抓点ブロック ID（FGuid）の保存・読み取りと Optional 戻しに使う
+#include "Misc/Guid.h"
+//#include "Templates/Optional.h" ← UE 5.9 には存在しないヘッダ。Misc/Optional.h が正式な場所
+#include "Misc/Optional.h"
+// 2026.12.05 李奕勋 end
 
 class AActor;
 // 2026.12.05 李奕勋 start
 class UBoxComponent;
 class UProceduralMeshComponent;
 class UWorld;
+// 2026.12.05 李奕勋 end
+// 2026.12.05 李奕勋 start
+class ATargetPoint;
+class ULevel;
 // 2026.12.05 李奕勋 end
 class UPrimitiveComponent;
 class UStaticMeshComponent;
@@ -53,6 +63,42 @@ public:
 	/** @brief 平面 X の比較許容誤差（cm）。 */
 	static constexpr double PlaneXTolerance = 1.0e-4;
 
+	// 2026.12.05 李奕勋 start
+	/** @brief 抓点ブロック マーカー（ATargetPoint）を識別するタグ名（"LeeClimbGripBlock"）。 */
+	static const FName BlockMarkerTag;
+
+	/** @brief 抓点の Tags へブロック ID を保存するときの接頭辞（"LeeClimbGripBlock="）。値は Digits 形式の GUID。 */
+	static const FString BlockMemberTagPrefix;
+
+	/**
+	 * @brief 抓点の Tags からブロック ID（接頭辞付きタグ）を読み取る。
+	 * @param Hold 対象抓点（null なら空を返す）。
+	 * @return 接頭辞タグが無い場合は空の Optional。有効な GUID ならその値。
+	 *         タグはあるが GUID として不正な場合は「設定済みの無効 FGuid」。
+	 */
+	static TOptional<FGuid> ReadHoldBlockId(const AActor* Hold);
+
+	/**
+	 * @brief 抓点のブロック ID タグを書き直す。既存の接頭辞付きタグをすべて削除したうえで、
+	 *        有効な BlockId なら「接頭辞＋Digits 形式 GUID」のタグを 1 件追加する
+	 *        （無効な BlockId は既定＝タグなしを意味する）。
+	 *        値が等しいタグ済みかの事前比較は呼び出し側がトランザクション開始前に行う。
+	 * @param Hold 対象抓点。
+	 * @param BlockId 保存するブロック ID（無効値で既定へ戻す）。
+	 */
+	static void SetHoldBlockId(AActor* Hold, const FGuid& BlockId);
+
+	/**
+	 * @brief レベル内から指定ブロック ID の抓点ブロック マーカーを探す。
+	 *        「ATargetPoint 本体（Cast 成功）」「bIsEditorOnlyActor == true」
+	 *        「BlockMarkerTag を持つ」「GetActorGuid() == BlockId」をすべて満たすアクタを返す。
+	 * @param Level 検索対象のレベル。
+	 * @param BlockId 検索するブロック ID。
+	 * @return 見つかったマーカー。入力が不正または見つからない場合は nullptr。
+	 */
+	static ATargetPoint* FindGripBlockMarker(ULevel* Level, const FGuid& BlockId);
+	// 2026.12.05 李奕勋 end
+
 	/**
 	 * @brief 抓点 1 件分の移行計画（読み取りのみで組み立てる）。
 	 */
@@ -66,6 +112,10 @@ public:
 		bool bHasSurfaceComponent = false;       //!< 既に生成面コンポーネントを持つか
 		bool bRejected = false;                  //!< ソースなしで拒否（レベルを変更しない）
 		FString Source;                          //!< ソースの説明（岩体名・保存済み裁切面・空になった理由）
+		// 2026.12.05 李奕勋 start
+		TOptional<double> TargetPlaneX;          //!< この抓点の書き込み目標 X。無タグは既定投票／自動基準、タグ付きはマーカー X。未解決は空
+		bool bKeepExistingCollision = false;     //!< true はタグ解決失敗の保持項：既存の衝突面には一切触れない
+		// 2026.12.05 李奕勋 end
 	};
 
 	/**
@@ -205,6 +255,40 @@ public:
 	 * @return 保存済みの平面 X が 1 つでもあれば true。
 	 */
 	static bool ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount);
+
+	// 2026.12.05 李奕勋 start
+	/**
+	 * @brief ブロック ID タグを持たない抓点だけで既定深度の投票を行う。
+	 *        タグ付き（設定済みなら無効 GUID も含む）の抓点は投票から除外する。
+	 * @param Level 対象のレベル。
+	 * @param OutPlaneX 解決した平面 X（cm）。
+	 * @param OutSource 由来の説明文。
+	 * @param OutHoldCount 有効な平面 X を保存している無タグ抓点数。
+	 * @return 候補が 1 つでもあれば true。
+	 */
+	static bool ResolveDefaultBlockPlaneX(ULevel* Level, double& OutPlaneX, FString& OutSource, int32& OutHoldCount);
+
+	/**
+	 * @brief 抓点 1 件の抓握平面 X を解決する。
+	 *        ブロック ID タグが有れば同じレベルのブロック マーカー（ATargetPoint）位置の有限 X を使い、
+	 *        無ければ ResolveDefaultBlockPlaneX の既定投票に従う（タグ無しは旧入口と互換）。
+	 * @param Hold 対象抓点。
+	 * @param OutPlaneX 解決した平面 X（cm）。
+	 * @param OutSource 由来の説明文（失敗時はエラー文）。
+	 * @return 解決できれば true。タグ付きでマーカーが見つからない・位置 X が非有限の場合は false。
+	 */
+	static bool ResolveHoldPlaneX(AActor* Hold, double& OutPlaneX, FString& OutSource);
+
+	/**
+	 * @brief 貼附先岩体の裁切結果から抓点 1 件の代表 X を読む（ComputeRepresentativePlaneX と同じ算出）。
+	 *        ブロック毎の新しいマーカー設置位置の算出に使う。
+	 * @param Hold 対象抓点。
+	 * @param OutPlaneX 代表 X（cm）。
+	 * @param OutSource 由来の説明文（失敗時はエラー文）。
+	 * @return 非空の裁切結果が得られれば true。空結果・入力不正は false。
+	 */
+	static bool TryReadRepresentativeRockX(AActor* Hold, double& OutPlaneX, FString& OutSource);
+	// 2026.12.05 李奕勋 end
 
 	/**
 	 * @brief 抓点に保存済みの平面の世界 X を読む。
