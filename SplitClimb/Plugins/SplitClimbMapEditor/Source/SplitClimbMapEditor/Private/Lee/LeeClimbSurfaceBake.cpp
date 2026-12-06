@@ -1,6 +1,9 @@
 #include "Lee/LeeClimbSurfaceBake.h"
 
 #include "Components/BoxComponent.h"
+// 2026.12.05 李奕勋 start
+#include "Components/PrimitiveComponent.h"
+// 2026.12.05 李奕勋 end
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
@@ -650,6 +653,20 @@ bool LeeClimbSurfaceBake::ClipRockToWorld(AActor* Hold, UStaticMeshComponent* Ro
 		return false;
 	}
 
+	// 2026.12.05 李奕勋 start
+	// 装飾用モデルおよび衝突無効メッシュは抓点の貼り付け・烘焙ソースとして禁止する
+	if (IsDecorationComponent(Rock))
+	{
+		OutMessage = TEXT("烘焙失败：目标为装饰用模型，不可布置抓点");
+		return false;
+	}
+	if (!Rock->IsCollisionEnabled() || (Rock->GetOwner() && !Rock->GetOwner()->GetActorEnableCollision()))
+	{
+		OutMessage = TEXT("烘焙失败：目标静态网格未启用碰撞，不可布置抓点");
+		return false;
+	}
+	// 2026.12.05 李奕勋 end
+
 	const UStaticMesh* SourceMesh = Rock->GetStaticMesh();
 	if (!SourceMesh)
 	{
@@ -912,6 +929,23 @@ bool LeeClimbSurfaceBake::IsHoldActor(AActor* InActor)
 	// 2) 盒体コンポーネントを持つこと（TriggerBox 由来の実配置盒体）。
 	return Cast<UBoxComponent>(InActor->GetRootComponent()) != nullptr;
 }
+
+// 2026.12.05 李奕勋 start
+bool LeeClimbSurfaceBake::IsDecorationActor(const AActor* InActor)
+{
+	return InActor != nullptr && InActor->Tags.Contains(LeeMapEditor::DecorationTag);
+}
+
+bool LeeClimbSurfaceBake::IsDecorationComponent(const UPrimitiveComponent* InComponent)
+{
+	if (InComponent == nullptr)
+	{
+		return false;
+	}
+	return InComponent->ComponentTags.Contains(LeeMapEditor::DecorationTag)
+		|| IsDecorationActor(InComponent->GetOwner());
+}
+// 2026.12.05 李奕勋 end
 
 UBoxComponent* LeeClimbSurfaceBake::GetHoldBox(AActor* Hold)
 {

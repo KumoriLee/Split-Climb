@@ -53,12 +53,20 @@ namespace LeeMapEditor
 		Specified  //!< ユーザー指定の参照抓点
 	};
 
-	/** @brief 配置対象の種別（抓点 / 岩体ネイティブ配置）。 */
+	// 2026.12.05 李奕勋 start
+	/** @brief 配置対象の種別（抓点 / 岩体ネイティブ配置 / 装飾用モデル）。 */
+	//enum class ELeePlacementKind : uint8
+	//{
+	//	Hold, //!< 抓点（BP_ClimbHold）
+	//	Rock  //!< 岩体（LP_RocksandCliffs のメッシュ）
+	//};
 	enum class ELeePlacementKind : uint8
 	{
-		Hold, //!< 抓点（BP_ClimbHold）
-		Rock  //!< 岩体（LP_RocksandCliffs のメッシュ）
+		Hold,       //!< 抓点（BP_ClimbHold）
+		Rock,       //!< 岩体（LP_RocksandCliffs のメッシュ）
+		Decoration  //!< 装飾用モデル（衝突なし・抓点配置不可）
 	};
+	// 2026.12.05 李奕勋 end
 
 	/** @brief エディタモード ID。 */
 	static const FEditorModeID ModeID = FName(TEXT("EM_LeeSplitClimbMapEditor"));
@@ -75,6 +83,11 @@ namespace LeeMapEditor
 
 	/** @brief 弱抓点のタグ名。 */
 	static const FName HoldWeakTag = FName(TEXT("GripWeak"));
+
+	// 2026.12.05 李奕勋 start
+	/** @brief 装飾用モデル（衝突なし・抓点配置不可）を識別するタグ名（アクタ・コンポーネント共通）。 */
+	static const FName DecorationTag = FName(TEXT("SplitClimbDecoration"));
+	// 2026.12.05 李奕勋 end
 
 	/** @brief 強抓点の既定全寸法（幅 X × 厚さ Y × 高さ Z、cm）。 */
 	static const FVector StrongPresetSize(44.0, 26.0, 56.0);

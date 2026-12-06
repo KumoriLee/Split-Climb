@@ -36,6 +36,9 @@
 #include "EditorViewportClient.h"
 #include "Engine/Blueprint.h"
 #include "Engine/Canvas.h"
+// 2026.12.05 李奕勋 start
+#include "Engine/CollisionProfile.h"
+// 2026.12.05 李奕勋 end
 #include "Engine/Engine.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/Level.h"
@@ -377,6 +380,9 @@ void FLeeMapEditorTool::AddReferencedObjects(FReferenceCollector& Collector)
 {
 	Collector.AddReferencedObject(HoldBlueprint);
 	Collector.AddReferencedObject(RockMesh);
+	// 2026.12.05 李奕勋 start
+	Collector.AddReferencedObject(DecorationMesh);
+	// 2026.12.05 李奕勋 end
 }
 
 void FLeeMapEditorTool::OnModeEntered()
@@ -423,6 +429,9 @@ void FLeeMapEditorTool::SetPlacementKind(LeeMapEditor::ELeePlacementKind InKind)
 		return;
 	}
 	PlacementKind = InKind;
+	// 2026.12.05 李奕勋 start
+	LastNoticeMessage.Reset();
+	// 2026.12.05 李奕勋 end
 	CancelPreview();
 	NotifyChanged();
 }
@@ -608,6 +617,39 @@ UStaticMesh* FLeeMapEditorTool::GetRockMesh() const
 	return RockMesh;
 }
 
+// 2026.12.05 李奕勋 start
+void FLeeMapEditorTool::SetDecorationMesh(UStaticMesh* InMesh)
+{
+	DecorationMesh = InMesh;
+	NotifyChanged();
+}
+
+void FLeeMapEditorTool::SetDecorationMeshByPath(const FString& InAssetPath)
+{
+	if (InAssetPath.IsEmpty())
+	{
+		SetDecorationMesh(nullptr);
+		return;
+	}
+	UStaticMesh* LoadedMesh = LoadObject<UStaticMesh>(nullptr, *InAssetPath);
+	if (!LoadedMesh)
+	{
+		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("SetDecorationMeshByPath failed to load: %s"), *InAssetPath);
+	}
+	SetDecorationMesh(LoadedMesh);
+}
+
+bool FLeeMapEditorTool::IsDecorationActor(const AActor* InActor)
+{
+	return LeeClimbSurfaceBake::IsDecorationActor(InActor);
+}
+
+bool FLeeMapEditorTool::IsDecorationComponent(const UPrimitiveComponent* InComponent)
+{
+	return LeeClimbSurfaceBake::IsDecorationComponent(InComponent);
+}
+// 2026.12.05 李奕勋 end
+
 bool FLeeMapEditorTool::HandleViewportClick(FEditorViewportClient* InViewportClient, HHitProxy* InHitProxy, const FViewportClick& InClick)
 {
 	// 押下/解放の両方で HandleClick が呼ばれる 5.9 の二重派发に対し、
@@ -635,6 +677,18 @@ bool FLeeMapEditorTool::ExecuteViewportPlacementRay(FEditorViewportClient* InVie
 			UPrimitiveComponent* HitComp = (bHit && SurfHit.Component.IsValid()) ? SurfHit.Component.Get() : nullptr;
 			if (HitComp)
 			{
+				// 2026.12.05 李奕勋 start
+				if (IsDecorationComponent(HitComp)
+					|| !HitComp->IsCollisionEnabled()
+					|| (HitComp->GetOwner() && !HitComp->GetOwner()->GetActorEnableCollision()))
+				{
+					LastNoticeMessage = TEXT("目标为装饰用模型或无碰撞，不可作为抓点贴附岩体");
+					UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("PickMode::Rock rejected: %s"), *LastNoticeMessage);
+					NotifyChanged();
+					return true;
+				}
+				LastNoticeMessage.Reset();
+				// 2026.12.05 李奕勋 end
 				AttachOverride = HitComp;
 				if (AActor* OwnerActor = HitComp->GetOwner())
 				{
@@ -692,6 +746,14 @@ bool FLeeMapEditorTool::ExecuteViewportPlacementRay(FEditorViewportClient* InVie
 	const bool bHit = TraceFromScreen(InViewportClient, InViewport, InMouseX, InMouseY, /*bPickHolds*/ false, Hit);
 	if (bHit && Hit.Component.IsValid())
 	{
+		// 2026.12.05 李奕勋 start
+		if (PlacementKind == LeeMapEditor::ELeePlacementKind::Hold && IsDecorationComponent(Hit.Component.Get()))
+		{
+			LastNoticeMessage = TEXT("目标为装饰用模型，不可布置抓点");
+			NotifyChanged();
+			return true;
+		}
+		// 2026.12.05 李奕勋 end
 		// 明示指定した貼り付け先がある場合は、そのコンポーネント以外の表面クリックを拒否する
 		UPrimitiveComponent* AttachTarget = AttachOverride.IsValid() ? AttachOverride.Get() : nullptr;
 		if (!AttachTarget || Hit.Component.Get() == AttachTarget)
@@ -814,11 +876,21 @@ void FLeeMapEditorTool::Render(const FSceneView* InView, FPrimitiveDrawInterface
 	const FVector HalfExtent = GetFocusSize() * 0.5;
 
 	// 盒体プレビュー（前面表示）
+	// 2026.12.05 李奕勋 start
+	// 装飾モデルプレビュー用の色（紫）を追加。元のコードは消さない
+	//const FLinearColor BoxColor = (PlacementKind == LeeMapEditor::ELeePlacementKind::Rock)
+	//	? FLinearColor(0.30f, 1.0f, 0.40f)
+	//	: ((HoldType == LeeMapEditor::ELeeHoldType::Strong)
+	//		? FLinearColor(1.0f, 0.80f, 0.10f)
+	//		: FLinearColor(0.20f, 0.65f, 1.0f));
 	const FLinearColor BoxColor = (PlacementKind == LeeMapEditor::ELeePlacementKind::Rock)
 		? FLinearColor(0.30f, 1.0f, 0.40f)
-		: ((HoldType == LeeMapEditor::ELeeHoldType::Strong)
-			? FLinearColor(1.0f, 0.80f, 0.10f)
-			: FLinearColor(0.20f, 0.65f, 1.0f));
+		: ((PlacementKind == LeeMapEditor::ELeePlacementKind::Decoration)
+			? FLinearColor(0.85f, 0.35f, 1.0f)
+			: ((HoldType == LeeMapEditor::ELeeHoldType::Strong)
+				? FLinearColor(1.0f, 0.80f, 0.10f)
+				: FLinearColor(0.20f, 0.65f, 1.0f)));
+	// 2026.12.05 李奕勋 end
 	DrawOrientedWireBox(PDI, Center, AxisX, AxisY, AxisZ, HalfExtent, BoxColor, SDPG_Foreground, 2.0f);
 
 	// 面法線矢印
@@ -878,8 +950,13 @@ void FLeeMapEditorTool::Render(const FSceneView* InView, FPrimitiveDrawInterface
 		PDI->DrawPoint(TargetCenter, LineColor, 6.0f, SDPG_Foreground);
 	}
 
+	// 2026.12.05 李奕勋 start
+	// 原生配置・装飾モデル配置では座標軸も表示する。元のコードは消さない
 	// 原生配置では座標軸も表示する
-	if (PlacementKind == LeeMapEditor::ELeePlacementKind::Rock)
+	//if (PlacementKind == LeeMapEditor::ELeePlacementKind::Rock)
+	if (PlacementKind == LeeMapEditor::ELeePlacementKind::Rock
+		|| PlacementKind == LeeMapEditor::ELeePlacementKind::Decoration)
+	// 2026.12.05 李奕勋 end
 	{
 		DrawCoordinateSystem(PDI, Center, PreviewTransform.Rotator(), 25.0f, SDPG_Foreground);
 	}
@@ -1792,7 +1869,11 @@ bool FLeeMapEditorTool::ComputePreviewTransform(FTransform& OutTransform) const
 	}
 	else
 	{
+		// 2026.12.05 李奕勋 start
+		// 岩体（Rock）・装飾モデル（Decoration）配置：旧公式をそのまま維持する（中心 = 面上点 + 半厚 + 面外 + UV）
+		// 元のコードは消さない
 		// 岩体（Rock）配置：旧公式をそのまま維持する（中心 = 面上点 + 半厚 + 面外 + UV）
+		// 2026.12.05 李奕勋 end
 		const FVector LocalSize = GetFocusSize();
 		Center = ValidatedSurfacePoint
 			+ AxisN * (LocalSize.Y * 0.5 + OffsetN)
@@ -1818,6 +1899,9 @@ void FLeeMapEditorTool::CancelPreview()
 	EditTarget = nullptr;
 	PickMode = LeeMapEditor::ELeePickMode::None;
 	LastCheck.bRan = false;
+	// 2026.12.05 李奕勋 start
+	LastNoticeMessage.Reset();
+	// 2026.12.05 李奕勋 end
 	RefreshMeasurements();
 	NotifyChanged();
 }
@@ -1863,6 +1947,19 @@ FString FLeeMapEditorTool::ApplyHold()
 
 	AActor* ExistingHold = EditTarget.Get();
 
+	// 2026.12.05 李奕勋 start
+	// 装飾用モデルや未有効衝突のメッシュは烘焙・貼附ソースとしてトランザクション前に拒否する
+	UPrimitiveComponent* RawAttach = AttachOverride.IsValid() ? AttachOverride.Get() : Anchor.Component.Get();
+	if (IsDecorationComponent(RawAttach))
+	{
+		const FString RejectMessage = TEXT("已拒绝应用：目标为装饰用模型，装饰用模型不可布置抓点");
+		LastNoticeMessage = RejectMessage;
+		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("ApplyHold rejected: %s"), *RejectMessage);
+		NotifyChanged();
+		return RejectMessage;
+	}
+	// 2026.12.05 李奕勋 end
+
 	// 2026.12.02 李奕勋 start
 	// 烘焙ソースはトランザクション開始前に解決・検証する。
 	// 無効ソースのまま生成・移動・脱附まで進むと、旧約定の抓点が移動したうえで
@@ -1876,6 +1973,18 @@ FString FLeeMapEditorTool::ApplyHold()
 		return RejectMessage;
 	}
 	// 2026.12.02 李奕勋 end
+
+	// 2026.12.05 李奕勋 start
+	if (!SelectedRock->IsCollisionEnabled()
+		|| (SelectedRock->GetOwner() && !SelectedRock->GetOwner()->GetActorEnableCollision()))
+	{
+		const FString RejectMessage = TEXT("已拒绝应用：目标静态网格未启用碰撞，不可布置抓点");
+		LastNoticeMessage = RejectMessage;
+		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("ApplyHold rejected: %s"), *RejectMessage);
+		NotifyChanged();
+		return RejectMessage;
+	}
+	// 2026.12.05 李奕勋 end
 
 	// 2026.12.05 李奕勋 start
 	// 適用の前に、レベルの他の抓点がみんな抓握平面（固定 X）を持つようにする（済みなら何もしない）。
@@ -2076,6 +2185,80 @@ FString FLeeMapEditorTool::ApplyRock()
 	CancelPreview();
 	return ResultMessage;
 }
+
+// 2026.12.05 李奕勋 start
+FString FLeeMapEditorTool::ApplyDecoration()
+{
+	UWorld* World = GetWorldSafe();
+	if (!World || !World->GetCurrentLevel())
+	{
+		return TEXT("没有可编辑的关卡");
+	}
+	if (!bPreviewActive)
+	{
+		return TEXT("预览未建立，请先在视口中点击岩面");
+	}
+	UStaticMesh* SelectedMesh = DecorationMesh;
+	if (!SelectedMesh)
+	{
+		LastNoticeMessage = TEXT("未选择装饰用静态网格");
+		NotifyChanged();
+		return LastNoticeMessage;
+	}
+
+	FTransform PreviewTransform;
+	if (!ComputePreviewTransform(PreviewTransform))
+	{
+		return TEXT("预览变换无效");
+	}
+
+	FScopedTransaction Transaction(
+		TEXT("SplitClimbMapEditor"),
+		NSLOCTEXT("SplitClimbMapEditor", "ApplyDecorationTransaction", "SplitClimb 装饰模型 应用"),
+		nullptr);
+
+	AStaticMeshActor* DecorActor = Cast<AStaticMeshActor>(
+		GEditor->AddActor(World->GetCurrentLevel(), AStaticMeshActor::StaticClass(), PreviewTransform, /*bSilent*/ true, RF_Transactional, /*bSelectActor*/ false));
+	if (!DecorActor)
+	{
+		return TEXT("装饰模型生成失败");
+	}
+
+	DecorActor->Modify();
+	DecorActor->SetMobility(EComponentMobility::Static);
+	DecorActor->Tags.AddUnique(LeeMapEditor::DecorationTag);
+	DecorActor->SetActorLabel(FString::Printf(TEXT("Decor_%s"), *SelectedMesh->GetName()));
+
+	if (UStaticMeshComponent* MeshComp = DecorActor->GetStaticMeshComponent())
+	{
+		MeshComp->Modify();
+		MeshComp->SetStaticMesh(SelectedMesh);
+		MeshComp->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		MeshComp->SetCollisionResponseToAllChannels(ECR_Ignore);
+		MeshComp->SetGenerateOverlapEvents(false);
+		MeshComp->CanCharacterStepUpOn = ECB_No;
+		MeshComp->SetCanEverAffectNavigation(false);
+		MeshComp->ComponentTags.AddUnique(LeeMapEditor::DecorationTag);
+	}
+	DecorActor->SetActorEnableCollision(false);
+
+	if (Anchor.Component.IsValid())
+	{
+		DecorActor->AttachToComponent(Anchor.Component.Get(), FAttachmentTransformRules::KeepWorldTransform);
+	}
+
+	const FString ResultMessage = FString::Printf(
+		TEXT("已生成装饰模型 %s（%s，无碰撞，不可布置抓点）"),
+		*DecorActor->GetActorLabel(),
+		*SelectedMesh->GetName());
+
+	CancelPreview();
+	LastNoticeMessage = ResultMessage;
+	NotifyChanged();
+	return ResultMessage;
+}
+// 2026.12.05 李奕勋 end
 
 FString FLeeMapEditorTool::StartEditHold(AActor* InHoldActor)
 {
@@ -2935,10 +3118,30 @@ FString FLeeMapEditorTool::BuildStatusText()
 
 	FString StatusText;
 	StatusText += bModeActive ? TEXT("工具状态：已启用（视口放置模式）\n") : TEXT("工具状态：已停用\n");
-	StatusText += (PlacementKind == LeeMapEditor::ELeePlacementKind::Hold)
-		? FString::Printf(TEXT("放置类型：抓点 %s\n当前尺寸（宽×厚×高）：%.0f × %.0f × %.0f cm\n"),
-			HoldTagDisplayName(HoldType), Size.X, Size.Y, Size.Z)
-		: FString::Printf(TEXT("放置类型：岩体 %s\n"), RockMesh ? *RockMesh->GetName() : TEXT("（未选择网格）"));
+	// 2026.12.05 李奕勋 start
+	// 装飾モデル種別の状態表示を追加。元のコードは消さない
+	//StatusText += (PlacementKind == LeeMapEditor::ELeePlacementKind::Hold)
+	//	? FString::Printf(TEXT("放置类型：抓点 %s\n当前尺寸（宽×厚×高）：%.0f × %.0f × %.0f cm\n"),
+	//		HoldTagDisplayName(HoldType), Size.X, Size.Y, Size.Z)
+	//	: FString::Printf(TEXT("放置类型：岩体 %s\n"), RockMesh ? *RockMesh->GetName() : TEXT("（未选择网格）"));
+	switch (PlacementKind)
+	{
+		case LeeMapEditor::ELeePlacementKind::Hold:
+			StatusText += FString::Printf(TEXT("放置类型：抓点 %s\n当前尺寸（宽×厚×高）：%.0f × %.0f × %.0f cm\n"),
+				HoldTagDisplayName(HoldType), Size.X, Size.Y, Size.Z);
+			break;
+		case LeeMapEditor::ELeePlacementKind::Rock:
+			StatusText += FString::Printf(TEXT("放置类型：岩体 %s\n"),
+				RockMesh ? *RockMesh->GetName() : TEXT("（未选择网格）"));
+			break;
+		case LeeMapEditor::ELeePlacementKind::Decoration:
+			StatusText += FString::Printf(TEXT("放置类型：装饰模型 %s（无碰撞，不可布置抓点）\n"),
+				DecorationMesh ? *DecorationMesh->GetName() : TEXT("（未选择网格）"));
+			break;
+		default:
+			break;
+	}
+	// 2026.12.05 李奕勋 end
 
 	FString AttachName = TEXT("无（悬空）");
 	UPrimitiveComponent* AttachComp = AttachOverride.IsValid() ? AttachOverride.Get() : (Anchor.bValid ? Anchor.Component.Get() : nullptr);
@@ -2996,6 +3199,13 @@ FString FLeeMapEditorTool::BuildStatusText()
 	// 2026.11.27 李奕勋 end
 	// 2026.11.25 Lee end
 
+	// 2026.12.05 李奕勋 start
+	if (!LastNoticeMessage.IsEmpty())
+	{
+		StatusText += FString::Printf(TEXT("提示：%s\n"), *LastNoticeMessage);
+	}
+	// 2026.12.05 李奕勋 end
+
 	if (bUsingFallbackHoldClass)
 	{
 		StatusText += TEXT("抓点蓝图 BP_ClimbHold 缺失：禁止生成替代 Actor，应用不可用；原生岩体放置不受影响\n");
@@ -3029,6 +3239,18 @@ bool FLeeMapEditorTool::SurfaceTrace(UWorld* InWorld, const FVector& InStart, co
 	{
 		Params.AddIgnoredActor(EditActor);
 	}
+	// 2026.12.05 李奕勋 start
+	if (ULevel* Level = InWorld->GetCurrentLevel())
+	{
+		for (AActor* Actor : Level->Actors)
+		{
+			if (IsDecorationActor(Actor))
+			{
+				Params.AddIgnoredActor(Actor);
+			}
+		}
+	}
+	// 2026.12.05 李奕勋 end
 	FCollisionObjectQueryParams ObjectParams;
 	ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
 	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
@@ -3214,6 +3436,9 @@ void FLeeMapEditorTool::BeginPreviewFromHit(const FHitResult& InHit)
 	OffsetN = 0.0;
 	bPreviewActive = true;
 	LastCheck.bRan = false;
+	// 2026.12.05 李奕勋 start
+	LastNoticeMessage.Reset();
+	// 2026.12.05 李奕勋 end
 	RefreshMeasurements();
 }
 
@@ -3250,8 +3475,18 @@ UStaticMeshComponent* FLeeMapEditorTool::ResolveBakeRock(AActor* InHoldActor) co
 	// ここでは一切使わない。解決できない（無効ソース）場合は呼び出し側が
 	// 変更前に拒否し、旧面の残留を防ぐ
 	// （InHoldActor は呼び出し互換のため受け取るが、ソース解決には使わない）
-	return Cast<UStaticMeshComponent>(
+	// 2026.12.05 李奕勋 start
+	// 装飾用モデルの静的メッシュコンポーネントは烘焙ソースにしない。元のコードは消さない
+	//return Cast<UStaticMeshComponent>(
+	//	AttachOverride.IsValid() ? AttachOverride.Get() : Anchor.Component.Get());
+	UStaticMeshComponent* Candidate = Cast<UStaticMeshComponent>(
 		AttachOverride.IsValid() ? AttachOverride.Get() : Anchor.Component.Get());
+	if (IsDecorationComponent(Candidate))
+	{
+		return nullptr;
+	}
+	return Candidate;
+	// 2026.12.05 李奕勋 end
 }
 // 2026.12.01 李奕勋 end
 
@@ -3319,6 +3554,16 @@ FVector FLeeMapEditorTool::GetFocusSize() const
 	{
 		return RockMesh->GetBounds().GetBox().GetSize();
 	}
+	// 2026.12.05 李奕勋 start
+	if (PlacementKind == LeeMapEditor::ELeePlacementKind::Decoration && DecorationMesh)
+	{
+		const FVector BoundsSize = DecorationMesh->GetBounds().GetBox().GetSize();
+		return FVector(
+			FMath::Max(BoundsSize.X, 10.0),
+			FMath::Max(BoundsSize.Y, 10.0),
+			FMath::Max(BoundsSize.Z, 10.0));
+	}
+	// 2026.12.05 李奕勋 end
 	return Size;
 }
 

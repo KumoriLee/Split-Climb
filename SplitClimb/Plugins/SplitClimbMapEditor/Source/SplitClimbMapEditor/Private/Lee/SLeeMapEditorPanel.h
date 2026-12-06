@@ -11,6 +11,9 @@
 
 class FLeeMapEditorTool;
 class STextBlock;
+// 2026.12.05 李奕勋 start
+struct FAssetData;
+// 2026.12.05 李奕勋 end
 
 /** @brief 抓点リストの 1 行分のデータ。 */
 struct FLeeHoldListRow
@@ -115,6 +118,20 @@ private:
 	// 2026.12.05 李奕勋 end
 	// 2026.12.01 李奕勋 end
 
+	// 2026.12.05 李奕勋 start
+	/**
+	 * @brief 装飾モデルのアセット選択が変更されたときのハンドラ。
+	 * @param InAssetData 選択されたアセット情報
+	 */
+	void HandleDecorationAssetChanged(const FAssetData& InAssetData);
+
+	/**
+	 * @brief コンテンツブラウザで選択中の静的メッシュを装飾モデルとして取得する。
+	 * @return Slate イベント処理結果
+	 */
+	FReply HandlePickDecorationFromContentBrowser();
+	// 2026.12.05 李奕勋 end
+
 	/** @brief 共有ツール実体。 */
 	TSharedPtr<FLeeMapEditorTool> Tool;
 
@@ -125,6 +142,9 @@ private:
 	TSharedPtr<SCheckBox> ArmCheckBox;          //!< 工具有効チェック
 	TSharedPtr<SCheckBox> HoldKindCheckBox;     //!< 抓点配置チェック
 	TSharedPtr<SCheckBox> RockKindCheckBox;     //!< 岩体配置チェック
+	// 2026.12.05 李奕勋 start
+	TSharedPtr<SCheckBox> DecorationKindCheckBox; //!< 装飾モデル配置チェック
+	// 2026.12.05 李奕勋 end
 	TSharedPtr<SCheckBox> StrongTypeCheckBox;   //!< 強チェック
 	TSharedPtr<SCheckBox> WeakTypeCheckBox;     //!< 弱チェック
 	TSharedPtr<SSpinBox<double>> OffsetUSpin;   //!< 横方向オフセット
@@ -140,6 +160,9 @@ private:
 	TSharedPtr<STextBlock> MeasureText;         //!< 測量結果表示
 	TSharedPtr<STextBlock> CheckText;           //!< 検査結果表示
 	TSharedPtr<STextBlock> RockComboText;       //!< 原生配置の選択表示
+	// 2026.12.05 李奕勋 start
+	TSharedPtr<STextBlock> DecorationStatusText; //!< 装飾モデル選択時の状態表示
+	// 2026.12.05 李奕勋 end
 	TSharedPtr<STextBlock> RefModeComboText;    //!< 参照モードの選択表示
 	TSharedPtr<STextBlock> CheckModeComboText;  //!< 検査モードの選択表示
 	// 2026.12.01 李奕勋 start

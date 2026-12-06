@@ -5,6 +5,13 @@
 // 2026.11.25 Lee start
 #include "Engine/StaticMesh.h"
 // 2026.11.25 Lee end
+// 2026.12.05 李奕勋 start
+#include "AssetRegistry/AssetData.h"
+#include "ContentBrowserModule.h"
+#include "IContentBrowserSingleton.h"
+#include "Modules/ModuleManager.h"
+#include "PropertyCustomizationHelpers.h"
+// 2026.12.05 李奕勋 end
 
 #include "Types/SlateEnums.h"
 #include "Styling/CoreStyle.h"
@@ -210,8 +217,28 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 		]
 		+ SScrollBox::Slot().Padding(6.0f, 0.0f)
 		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 2.0f, 12.0f, 2.0f)
+			// 2026.12.05 李奕勋 start
+			// 狭いパネルでも折り返せるよう SWrapBox 化し、装飾模型（無衝突）を追加する。元のコードは消さない
+			//SNew(SHorizontalBox)
+			//+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 2.0f, 12.0f, 2.0f)
+			//[
+			//	SAssignNew(HoldKindCheckBox, SCheckBox)
+			//	.OnCheckStateChanged(this, &SLeeMapEditorPanel::HandlePlacementKindToggled, LeeMapEditor::ELeePlacementKind::Hold)
+			//	[
+			//		SNew(STextBlock).Text(NSLOCTEXT("SplitClimbMapEditor", "KindHold", "抓点"))
+			//	]
+			//]
+			//+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 2.0f)
+			//[
+			//	SAssignNew(RockKindCheckBox, SCheckBox)
+			//	.OnCheckStateChanged(this, &SLeeMapEditorPanel::HandlePlacementKindToggled, LeeMapEditor::ELeePlacementKind::Rock)
+			//	[
+			//		SNew(STextBlock).Text(NSLOCTEXT("SplitClimbMapEditor", "KindRock", "岩体（原生放置）"))
+			//	]
+			//]
+			SNew(SWrapBox)
+			.UseAllottedSize(true)
+			+ SWrapBox::Slot().Padding(0.0f, 2.0f, 12.0f, 2.0f)
 			[
 				SAssignNew(HoldKindCheckBox, SCheckBox)
 				.OnCheckStateChanged(this, &SLeeMapEditorPanel::HandlePlacementKindToggled, LeeMapEditor::ELeePlacementKind::Hold)
@@ -219,7 +246,7 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 					SNew(STextBlock).Text(NSLOCTEXT("SplitClimbMapEditor", "KindHold", "抓点"))
 				]
 			]
-			+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 2.0f)
+			+ SWrapBox::Slot().Padding(0.0f, 2.0f, 12.0f, 2.0f)
 			[
 				SAssignNew(RockKindCheckBox, SCheckBox)
 				.OnCheckStateChanged(this, &SLeeMapEditorPanel::HandlePlacementKindToggled, LeeMapEditor::ELeePlacementKind::Rock)
@@ -227,6 +254,15 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 					SNew(STextBlock).Text(NSLOCTEXT("SplitClimbMapEditor", "KindRock", "岩体（原生放置）"))
 				]
 			]
+			+ SWrapBox::Slot().Padding(0.0f, 2.0f)
+			[
+				SAssignNew(DecorationKindCheckBox, SCheckBox)
+				.OnCheckStateChanged(this, &SLeeMapEditorPanel::HandlePlacementKindToggled, LeeMapEditor::ELeePlacementKind::Decoration)
+				[
+					SNew(STextBlock).Text(NSLOCTEXT("SplitClimbMapEditor", "KindDecoration", "装饰模型（无碰撞）"))
+				]
+			]
+			// 2026.12.05 李奕勋 end
 		]
 
 		// 抓点強弱
@@ -560,6 +596,55 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 			.AutoWrapText(true)
 			.Text(NSLOCTEXT("SplitClimbMapEditor", "RockHint", "选择后切换到岩体模式，点击岩面生成网格包围盒预览，应用后挂到命中组件；资产缺失时类别仍会显示"))
 		]
+
+		// 2026.12.05 李奕勋 start
+		// 装飾モデル配置（無衝突・抓点配置不可）
+		+ SScrollBox::Slot().Padding(6.0f, 8.0f, 6.0f, 2.0f)
+		[
+			MakeSectionHeader(NSLOCTEXT("SplitClimbMapEditor", "SectionDecoration", "装饰模型（无碰撞 / 不可布置抓点）"))
+		]
+		+ SScrollBox::Slot().Padding(6.0f, 0.0f, 6.0f, 4.0f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+			[
+				SNew(SObjectPropertyEntryBox)
+				.AllowedClass(UStaticMesh::StaticClass())
+				.ObjectPath_Lambda([this]()
+				{
+					const UStaticMesh* Mesh = Tool.IsValid() ? Tool->GetDecorationMesh() : nullptr;
+					return Mesh ? Mesh->GetPathName() : FString();
+				})
+				.OnObjectChanged(this, &SLeeMapEditorPanel::HandleDecorationAssetChanged)
+				.DisplayUseSelected(false)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f)
+			[
+				SNew(SButton)
+				.Text(NSLOCTEXT("SplitClimbMapEditor", "PickDecorationFromBrowser", "取内容浏览器选中项"))
+				.OnClicked(this, &SLeeMapEditorPanel::HandlePickDecorationFromContentBrowser)
+			]
+		]
+		+ SScrollBox::Slot().Padding(6.0f, 0.0f, 6.0f, 2.0f)
+		[
+			SAssignNew(DecorationStatusText, STextBlock)
+			.AutoWrapText(true)
+			.Text(FText::GetEmpty())
+			.Visibility_Lambda([this]()
+			{
+				return (DecorationStatusText.IsValid() && !DecorationStatusText->GetText().IsEmpty())
+					? EVisibility::Visible
+					: EVisibility::Collapsed;
+			})
+		]
+		+ SScrollBox::Slot().Padding(6.0f, 0.0f)
+		[
+			SNew(STextBlock)
+			.ColorAndOpacity(FSlateColor(FLinearColor(0.6f, 0.6f, 0.6f)))
+			.AutoWrapText(true)
+			.Text(NSLOCTEXT("SplitClimbMapEditor", "DecorationHint", "装饰模型无碰撞且不可布置抓点；可在此处选择静态网格或在「岩壁素材」窗口点击「用于装饰摆放」。点击岩面预览并应用后会自动关闭碰撞并附着到父岩体，之后可用 UE 原生工具调整位置、旋转和缩放。"))
+		]
+		// 2026.12.05 李奕勋 end
 	];
 
 	// 状態変化を購読して UI を同期する
@@ -597,6 +682,12 @@ void SLeeMapEditorPanel::UpdateDynamicText()
 	ArmCheckBox->SetIsChecked(Tool->IsModeActive() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
 	HoldKindCheckBox->SetIsChecked(Tool->GetPlacementKind() == LeeMapEditor::ELeePlacementKind::Hold ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
 	RockKindCheckBox->SetIsChecked(Tool->GetPlacementKind() == LeeMapEditor::ELeePlacementKind::Rock ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
+	// 2026.12.05 李奕勋 start
+	if (DecorationKindCheckBox.IsValid())
+	{
+		DecorationKindCheckBox->SetIsChecked(Tool->GetPlacementKind() == LeeMapEditor::ELeePlacementKind::Decoration ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
+	}
+	// 2026.12.05 李奕勋 end
 	StrongTypeCheckBox->SetIsChecked(Tool->GetHoldType() == LeeMapEditor::ELeeHoldType::Strong ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
 	WeakTypeCheckBox->SetIsChecked(Tool->GetHoldType() == LeeMapEditor::ELeeHoldType::Weak ? ECheckBoxState::Checked : ECheckBoxState::Unchecked);
 
@@ -801,9 +892,26 @@ void SLeeMapEditorPanel::HandleStepChanged(double InValue)
 
 FReply SLeeMapEditorPanel::HandleApply()
 {
-	const FString ResultMessage = (Tool->GetPlacementKind() == LeeMapEditor::ELeePlacementKind::Rock)
-		? Tool->ApplyRock()
-		: Tool->ApplyHold();
+	// 2026.12.05 李奕勋 start
+	// 装飾モデルの適用分岐を追加する。元のコードは消さない
+	//const FString ResultMessage = (Tool->GetPlacementKind() == LeeMapEditor::ELeePlacementKind::Rock)
+	//	? Tool->ApplyRock()
+	//	: Tool->ApplyHold();
+	FString ResultMessage;
+	switch (Tool->GetPlacementKind())
+	{
+		case LeeMapEditor::ELeePlacementKind::Rock:
+			ResultMessage = Tool->ApplyRock();
+			break;
+		case LeeMapEditor::ELeePlacementKind::Decoration:
+			ResultMessage = Tool->ApplyDecoration();
+			break;
+		case LeeMapEditor::ELeePlacementKind::Hold:
+		default:
+			ResultMessage = Tool->ApplyHold();
+			break;
+	}
+	// 2026.12.05 李奕勋 end
 	UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("%s"), *ResultMessage);
 	RefreshHoldList();
 	UpdateDynamicText();
@@ -1094,5 +1202,78 @@ void SLeeMapEditorPanel::HandleGripPlaneVisibleToggled(ECheckBoxState NewState)
 //}
 // 2026.12.05 李奕勋 end
 // 2026.12.01 李奕勋 end
+
+// 2026.12.05 李奕勋 start
+void SLeeMapEditorPanel::HandleDecorationAssetChanged(const FAssetData& InAssetData)
+{
+	if (!Tool.IsValid())
+	{
+		return;
+	}
+
+	if (!InAssetData.IsValid())
+	{
+		Tool->SetDecorationMesh(nullptr);
+		if (DecorationStatusText.IsValid())
+		{
+			DecorationStatusText->SetText(FText::GetEmpty());
+		}
+	}
+	else if (UStaticMesh* Mesh = Cast<UStaticMesh>(InAssetData.GetAsset()))
+	{
+		Tool->SetDecorationMesh(Mesh);
+		Tool->SetPlacementKind(LeeMapEditor::ELeePlacementKind::Decoration);
+		if (DecorationStatusText.IsValid())
+		{
+			DecorationStatusText->SetText(FText::Format(
+				NSLOCTEXT("SplitClimbMapEditor", "DecorationAssetSelected", "已选用装饰模型：{0}"),
+				FText::FromName(Mesh->GetFName())));
+		}
+	}
+	else if (DecorationStatusText.IsValid())
+	{
+		DecorationStatusText->SetText(NSLOCTEXT("SplitClimbMapEditor", "DecorationAssetInvalid", "无法加载该静态网格"));
+	}
+
+	UpdateDynamicText();
+}
+
+FReply SLeeMapEditorPanel::HandlePickDecorationFromContentBrowser()
+{
+	if (!Tool.IsValid())
+	{
+		return FReply::Handled();
+	}
+
+	TArray<FAssetData> Assets;
+	FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"))
+		.Get().GetSelectedAssets(Assets);
+	if (Assets.Num() == 1 && Assets[0].AssetClassPath == UStaticMesh::StaticClass()->GetClassPathName())
+	{
+		if (UStaticMesh* Mesh = Cast<UStaticMesh>(Assets[0].GetAsset()))
+		{
+			Tool->SetDecorationMesh(Mesh);
+			Tool->SetPlacementKind(LeeMapEditor::ELeePlacementKind::Decoration);
+			if (DecorationStatusText.IsValid())
+			{
+				DecorationStatusText->SetText(FText::Format(
+					NSLOCTEXT("SplitClimbMapEditor", "DecorationPicked", "已选用装饰模型：{0}"),
+					FText::FromName(Mesh->GetFName())));
+			}
+		}
+		else if (DecorationStatusText.IsValid())
+		{
+			DecorationStatusText->SetText(NSLOCTEXT("SplitClimbMapEditor", "DecorationLoadFailed", "无法加载该静态网格"));
+		}
+	}
+	else if (DecorationStatusText.IsValid())
+	{
+		DecorationStatusText->SetText(NSLOCTEXT("SplitClimbMapEditor", "DecorationBrowserSelectionRequired", "请在内容浏览器中选中一个静态网格"));
+	}
+
+	UpdateDynamicText();
+	return FReply::Handled();
+}
+// 2026.12.05 李奕勋 end
 
 #undef LOCTEXT_NAMESPACE

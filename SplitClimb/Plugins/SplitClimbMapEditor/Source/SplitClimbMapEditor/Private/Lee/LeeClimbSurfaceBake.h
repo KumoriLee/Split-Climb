@@ -93,6 +93,22 @@ public:
 	 */
 	static bool IsHoldActor(AActor* InActor);
 
+	// 2026.12.05 李奕勋 start
+	/**
+	 * @brief アクタが装飾用モデル（衝突なし・抓点配置不可）かどうかを判定する。
+	 * @param InActor 判定対象のアクタ。
+	 * @return 装飾用タグを持つ場合 true。
+	 */
+	static bool IsDecorationActor(const AActor* InActor);
+
+	/**
+	 * @brief コンポーネントが装飾用モデルに属するかを判定する（コンポーネントタグまたは親アクタタグ）。
+	 * @param InComponent 判定対象のプリミティブコンポーネント。
+	 * @return 装飾用モデルに該当する場合 true。
+	 */
+	static bool IsDecorationComponent(const UPrimitiveComponent* InComponent);
+	// 2026.12.05 李奕勋 end
+
 	/**
 	 * @brief 抓点のルート盒体を取得する（退化時は最初の UBoxComponent）。
 	 * @param Hold 対象抓点アクタ。

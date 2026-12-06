@@ -74,7 +74,10 @@ public:
 	// パラメータ
 	// ---------------------------------------------------------------
 
-	/** @brief 配置種別（抓点 / 岩体）を設定する。 */
+	// 2026.12.05 李奕勋 start
+	/** @brief 配置種別（抓点 / 岩体 / 装飾モデル）を設定する。 */
+	///** @brief 配置種別（抓点 / 岩体）を設定する。 */←元のコードは消さない
+	// 2026.12.05 李奕勋 end
 	void SetPlacementKind(LeeMapEditor::ELeePlacementKind InKind);
 
 	LeeMapEditor::ELeePlacementKind GetPlacementKind() const { return PlacementKind; }
@@ -141,6 +144,27 @@ public:
 
 	/** @brief 選択中の原生配置エントリのインデックス（未選択なら -1）。 */
 	int32 GetRockEntryIndex() const { return RockEntryIndex; }
+
+	// 2026.12.05 李奕勋 start
+	// ---------------------------------------------------------------
+	// 装飾モデル配置（無碰撞・抓点布置不可）
+	// ---------------------------------------------------------------
+
+	/** @brief 装飾用静的メッシュを直接設定する。 */
+	void SetDecorationMesh(UStaticMesh* InMesh);
+
+	/** @brief アセットパスから装飾用静的メッシュを読み込んで設定する。 */
+	void SetDecorationMeshByPath(const FString& InAssetPath);
+
+	/** @brief 現在選択中の装飾用静的メッシュ（未選択なら nullptr）。 */
+	UStaticMesh* GetDecorationMesh() const { return DecorationMesh; }
+
+	/** @brief アクターが装飾用モデルかどうかを判定する。 */
+	static bool IsDecorationActor(const AActor* InActor);
+
+	/** @brief コンポーネントが装飾用モデルに属するかを判定する。 */
+	static bool IsDecorationComponent(const UPrimitiveComponent* InComponent);
+	// 2026.12.05 李奕勋 end
 
 	// ---------------------------------------------------------------
 	// ビューポート操作（モードから呼ばれる）
@@ -233,6 +257,11 @@ public:
 
 	/** @brief 岩体メッシュを生成する（単一トランザクション）。 */
 	FString ApplyRock();
+
+	// 2026.12.05 李奕勋 start
+	/** @brief 装飾モデルを生成する（単一トランザクション、無碰撞）。 */
+	FString ApplyDecoration();
+	// 2026.12.05 李奕勋 end
 
 	// ---------------------------------------------------------------
 	// 既存抓点編集
@@ -595,6 +624,10 @@ private:
 	int32 RockEntryIndex = INDEX_NONE;                     //!< 選択中の原生配置エントリ
 
 	TObjectPtr<UStaticMesh> RockMesh = nullptr;            //!< 選択中の原生配置メッシュ
+	// 2026.12.05 李奕勋 start
+	TObjectPtr<UStaticMesh> DecorationMesh = nullptr;      //!< 選択中の装飾用静的メッシュ
+	FString LastNoticeMessage;                             //!< 直近の操作拒否・警告メッセージ（状態欄表示用）
+	// 2026.12.05 李奕勋 end
 
 	// イベント購読ハンドル
 	FDelegateHandle MapChangeHandle;                       //!< 切図イベント
