@@ -98,20 +98,6 @@ bool UHandComponent::IsGrabHeld() const
 }
 
 bool UHandComponent::TryGrab(const FVector& TraceDirection, float ReachDistance, float SurfaceOffset, ECollisionChannel TraceChannel)
-// 2026.12.03 Lee start
-{
-	return TryGrabInternal(TraceDirection, ReachDistance, SurfaceOffset, TraceChannel, nullptr, 0.0);
-}
-
-bool UHandComponent::TryGrabWithinReach(const FVector& TraceDirection, float ReachDistance, float SurfaceOffset, ECollisionChannel TraceChannel,
-	const FVector& ShoulderLocation, double MaxArmDistance)
-{
-	return TryGrabInternal(TraceDirection, ReachDistance, SurfaceOffset, TraceChannel, &ShoulderLocation, MaxArmDistance);
-}
-
-bool UHandComponent::TryGrabInternal(const FVector& TraceDirection, float ReachDistance, float SurfaceOffset, ECollisionChannel TraceChannel,
-	const FVector* ShoulderLocation, double MaxArmDistance)
-// 2026.12.03 Lee end
 {
 	// 掴んでいる、または探索距離が0の場合は掴まない
 	if (bIsGrabbing || ReachDistance <= 0.f) {
@@ -134,16 +120,7 @@ bool UHandComponent::TryGrabInternal(const FVector& TraceDirection, float ReachD
 
 	FCollisionQueryParams Params(FName(TEXT("HandGrabTrace")), false, GetOwner());
 	FHitResult Hit;
-	// 2026.12.03 Lee start
-	/** @brief 掌が岩面を通り過ぎても、探索軸に沿って体側から最初の面を探す。 */
-	FVector TraceStart = Start;
-	if (const USceneComponent* Parent = GetAttachParent()) {
-		const double PalmDepth = FVector::DotProduct(Start - Parent->GetComponentLocation(), Direction);
-		TraceStart -= Direction * FMath::Max(PalmDepth, 0.0);
-	}
-	const bool bHit = World->LineTraceSingleByChannel(Hit, TraceStart, End, TraceChannel, Params);
-	// 2026.12.03 Lee end
-	// const bool bHit = World->LineTraceSingleByChannel(Hit, Start, End, TraceChannel, Params);
+	const bool bHit = World->LineTraceSingleByChannel(Hit, Start, End, TraceChannel, Params);
 
 	// 掴める面が無い、または面の中から始まる場合は掴まない
 	if (!bHit || Hit.bStartPenetrating) {
@@ -151,19 +128,9 @@ bool UHandComponent::TryGrabInternal(const FVector& TraceDirection, float ReachD
 	}
 
 	// 掴んだ位置に掌を固定する
-	// 2026.12.03 Lee start
-	const FVector SurfaceNormal = Hit.ImpactNormal.GetSafeNormal();
-	const FVector CandidateLocation = Hit.ImpactPoint + SurfaceNormal * SurfaceOffset;
-	if (ShoulderLocation && FVector::DistSquared(*ShoulderLocation, CandidateLocation) > FMath::Square(MaxArmDistance)) {
-		return false;
-	}
-
 	bIsGrabbing = true;
-	GrabNormal = SurfaceNormal;
-	GrabLocation = CandidateLocation;
-	// 2026.12.03 Lee end
-	// GrabNormal = Hit.ImpactNormal.GetSafeNormal();
-	// GrabLocation = Hit.ImpactPoint + GrabNormal * SurfaceOffset;
+	GrabNormal = Hit.ImpactNormal.GetSafeNormal();
+	GrabLocation = Hit.ImpactPoint + GrabNormal * SurfaceOffset;
 	SetWorldLocation(GrabLocation);
 	return true;
 }

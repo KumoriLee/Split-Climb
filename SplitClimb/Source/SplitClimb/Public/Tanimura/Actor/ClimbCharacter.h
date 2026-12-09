@@ -152,23 +152,7 @@ private:
 	void UpdateBodyMovement(float DeltaTime);
 
 	// 掴んだ掌から体が離れすぎないように補正する
-	// bool SolveGrabConstraints(float MaxDistance);
-
-	// 2026.12.03 Lee start
-	/** @brief 現在の掌の固定を解除して自由移動時の奥行きへ戻す。 */
-	void ReleaseHandGrab(UHandComponent& Hand);
-
-	// 2026.12.04 Lee start
-	// @brief 肩から届かなくなった固定だけを解除する。
-	//void ReleaseUnreachableGrabs(double MaxDistance);←元のコードは消さない
-	// 2026.12.04 Lee end
-
-	// 2026.12.04 Lee start
-	/** @brief 左右と上下の移動量を入力直線に沿って、全ての腕の可動範囲の最も近い境界まで切り詰める。 */
-	FVector2D ConstrainGrabMovement(const FVector2D& RequestedDelta, const FVector& BodyRight, double MaxDistance) const;
-	// 2026.12.04 Lee end
-	///** @brief 左右と上下の移動量を全ての腕の可動範囲内に収める。 */←元のコードは消さない
-	// 2026.12.03 Lee end
+	bool SolveGrabConstraints(float MaxDistance);
 
 	// 掴み状態に応じて移動モードを切り替える
 	void UpdateMovementMode();
