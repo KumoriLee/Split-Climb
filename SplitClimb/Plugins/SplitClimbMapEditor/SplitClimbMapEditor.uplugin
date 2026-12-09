@@ -5,6 +5,12 @@
 	"FriendlyName": "SplitClimb Map Editor",
 	"Description": "Editor-only level dressing tool for Split Climb: places climbing grip holds and native rock assets on surfaces with live preview, measurement and collision checks.",
 	"Category": "Level Editing",
+	"Plugins": [
+		{
+			"Name": "ProceduralMeshComponent",
+			"Enabled": true
+		}
+	],
 	"CreatedBy": "Lee",
 	"CanContainContent": false,
 	"IsBetaVersion": false,

@@ -65,6 +65,10 @@ private:
 	/** @brief エディタ初期化完了通知の解除用ハンドル。 */
 	FDelegateHandle EditorInitializedHandle;
 	// 2026.11.19 Lee end
+	// 2026.12.05 李奕勋 start
+	/** @brief 描画専用編集モードを地図切り替え後に復帰する通知のハンドル。 */
+	FDelegateHandle GripPlaneMapOpenedHandle;
+	// 2026.12.05 李奕勋 end
 	// 2026.11.25 Lee start
 	/** @brief OnWorldPostActorTick 通知の解除用ハンドル。 */
 	FDelegateHandle WorldPostActorTickHandle;
