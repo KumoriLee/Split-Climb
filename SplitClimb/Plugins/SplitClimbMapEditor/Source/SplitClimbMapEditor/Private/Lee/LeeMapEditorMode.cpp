@@ -44,6 +44,14 @@ bool FLeeMapEditorMode::InputKey(FEditorViewportClient* InViewportClient, FViewp
 {
 	if (Tool.IsValid() && InViewportClient != nullptr && InViewport != nullptr)
 	{
+		// 2026.12.10 Lee start
+		// 抓握区块の 8 ハンドル伸縮ドラッグを配置レイより優先して処理する
+		if (Tool->TryHandleGripBlockViewportInputKey(InViewportClient, InViewport, InKey, InEvent))
+		{
+			return true;
+		}
+		// 2026.12.10 Lee end
+
 		if (InKey == EKeys::LeftMouseButton)
 		{
 			// Alt+左ドラッグはカメラ操作（オービット）なので、その間はツールに割り込まない
@@ -80,6 +88,12 @@ bool FLeeMapEditorMode::MouseMove(FEditorViewportClient* InViewportClient, FView
 {
 	if (Tool.IsValid())
 	{
+		// 2026.12.10 Lee start
+		if (Tool->HandleGripBlockViewportMouseMove(InViewportClient, InViewport, InMouseX, InMouseY))
+		{
+			return true;
+		}
+		// 2026.12.10 Lee end
 		// 捕獲の有無に関わらず、ドラッグ中は同一コンポーネント面上の滑りを更新する
 		return Tool->HandleCapturedMouseMove(InViewportClient, InViewport, InMouseX, InMouseY);
 	}
@@ -90,6 +104,12 @@ bool FLeeMapEditorMode::CapturedMouseMove(FEditorViewportClient* InViewportClien
 {
 	if (Tool.IsValid())
 	{
+		// 2026.12.10 Lee start
+		if (Tool->HandleGripBlockViewportMouseMove(InViewportClient, InViewport, InMouseX, InMouseY))
+		{
+			return true;
+		}
+		// 2026.12.10 Lee end
 		return Tool->HandleCapturedMouseMove(InViewportClient, InViewport, InMouseX, InMouseY);
 	}
 	return false;
@@ -98,10 +118,14 @@ bool FLeeMapEditorMode::CapturedMouseMove(FEditorViewportClient* InViewportClien
 void FLeeMapEditorMode::Tick(FEditorViewportClient* InViewportClient, float DeltaTime)
 {
 	FEdMode::Tick(InViewportClient, DeltaTime);
-	if (Tool.IsValid())
-	{
-		Tool->Tick();
-	}
+	// 2026.12.10 Lee start
+	// 測量はプレビュー開始・移動・パラメータ変更・参照変更・Undo 時に更新されるため、
+	// 毎フレームの無条件な全レベル走査・ソートを停止する。元のコードは消さない
+	//if (Tool.IsValid())
+	//{
+	//	Tool->Tick();
+	//}
+	// 2026.12.10 Lee end
 }
 
 void FLeeMapEditorMode::Render(const FSceneView* InView, FViewport* InViewport, FPrimitiveDrawInterface* PDI)
@@ -124,8 +148,11 @@ void FLeeMapEditorMode::DrawHUD(FEditorViewportClient* InViewportClient, FViewpo
 
 bool FLeeMapEditorMode::DisallowMouseDeltaTracking() const
 {
-	// プレビュー中・拾取中はマーキー選択を抑止し、左ドラッグを貼面スライドに使う
-	return Tool.IsValid() && Tool->IsEngaged();
+	// プレビュー中・拾取中・区块伸縮ドラッグ中はマーキー選択を抑止し、左ドラッグをツール操作に使う
+	// 2026.12.10 Lee start
+	//return Tool.IsValid() && Tool->IsEngaged();
+	return Tool.IsValid() && (Tool->IsEngaged() || Tool->IsDraggingGripBlockViewport());
+	// 2026.12.10 Lee end
 }
 
 bool FLeeMapEditorMode::UsesTransformWidget() const

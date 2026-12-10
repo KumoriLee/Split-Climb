@@ -23,28 +23,39 @@ namespace LeeMapEditor
 	};
 
 	/** @brief ビューポートクリックで拾う対象の種別。 */
+	// 2026.12.10 Lee start
+	// 参照抓点の指定はリスト行の「参照」チェックへ統一したため、Reference 拾取モードを廃止する。元のコードは消さない
+	//enum class ELeePickMode : uint8
+	//{
+	//	None,      //!< 拾取なし（通常の配置フロー）
+	//	Rock,      //!< 貼り付け先の岩体コンポーネントを明示指定
+	//	Hold,      //!< 編集対象の既存抓点を選択
+	//	Reference  //!< 測量の指定参照抓点を選択
+	//	// 2026.12.01 李奕勋 start
+	//	// 2026.12.05 李奕勋 start
+	//	// 路線抓握平面の「基準設定」は廃止した（平面 X はレベル内の抓点に保存済みの値から自動で決まる）。
+	//	// 基準元抓点を選ぶ拾取モードは使わない。元のコードは消さない
+	//	//, RouteBase //!< 路線抓握平面の基準元となる既存抓点を選択
+	//	// 2026.12.05 李奕勋 end
+	//	// 2026.12.01 李奕勋 end
+	//};
 	enum class ELeePickMode : uint8
 	{
-		None,      //!< 拾取なし（通常の配置フロー）
-		Rock,      //!< 貼り付け先の岩体コンポーネントを明示指定
-		Hold,      //!< 編集対象の既存抓点を選択
-		Reference  //!< 測量の指定参照抓点を選択
-		// 2026.12.01 李奕勋 start
-		// 2026.12.05 李奕勋 start
-		// 路線抓握平面の「基準設定」は廃止した（平面 X はレベル内の抓点に保存済みの値から自動で決まる）。
-		// 基準元抓点を選ぶ拾取モードは使わない。元のコードは消さない
-		//, RouteBase //!< 路線抓握平面の基準元となる既存抓点を選択
-		// 2026.12.05 李奕勋 end
-		// 2026.12.01 李奕勋 end
+		None, //!< 拾取なし（通常の配置フロー）
+		Rock, //!< 貼り付け先の岩体コンポーネントを明示指定
+		Hold  //!< 編集対象の既存抓点を選択
 	};
 
-	/** @brief 検査ボックスのクエリモード。 */
-	enum class ELeeCheckMode : uint8
-	{
-		Climbable,       //!< Climbable チャンネル（ECC_GameTraceChannel1）でクエリ
-		BlockPawn,       //!< Pawn 阻挡応答でクエリ
-		IgnoreCollision  //!< 衝突を無視しバウンディング箱の幾何交差のみ確認
-	};
+	// 検査は抓点の盒体設定＋抓握平面の ±X 往復 Climbable クエリ 1 本へ統合したため、
+	// BlockPawn / IgnoreCollision の切替列挙は使用しない。元のコードは消さない
+	///** @brief 検査ボックスのクエリモード。 */
+	//enum class ELeeCheckMode : uint8
+	//{
+	//	Climbable,       //!< Climbable チャンネル（ECC_GameTraceChannel1）でクエリ
+	//	BlockPawn,       //!< Pawn 阻挡応答でクエリ
+	//	IgnoreCollision  //!< 衝突を無視しバウンディング箱の幾何交差のみ確認
+	//};
+	// 2026.12.10 Lee end
 
 	/** @brief 測量参照の選び方。 */
 	enum class ELeeRefMode : uint8
@@ -54,18 +65,41 @@ namespace LeeMapEditor
 	};
 
 	// 2026.12.05 李奕勋 start
-	/** @brief 配置対象の種別（抓点 / 岩体ネイティブ配置 / 装飾用モデル）。 */
+	// 2026.12.10 Lee start
+	// 普通岩体の配置は Place Actors および岩壁素材ウィンドウからのドラッグ配置へ一本化したため、
+	// パネル配置種別から Rock を外し、貼面ツールが必要な Hold と Decoration に絞る。元のコードは消さない
+	///** @brief 配置対象の種別（抓点 / 岩体ネイティブ配置 / 装飾用モデル）。 */
+	////enum class ELeePlacementKind : uint8
+	////{
+	////	Hold, //!< 抓点（BP_ClimbHold）
+	////	Rock  //!< 岩体（LP_RocksandCliffs のメッシュ）
+	////};
 	//enum class ELeePlacementKind : uint8
 	//{
-	//	Hold, //!< 抓点（BP_ClimbHold）
-	//	Rock  //!< 岩体（LP_RocksandCliffs のメッシュ）
+	//	Hold,       //!< 抓点（BP_ClimbHold）
+	//	Rock,       //!< 岩体（LP_RocksandCliffs のメッシュ）
+	//	Decoration  //!< 装飾用モデル（衝突なし・抓点配置不可）
 	//};
+	/** @brief 配置対象の種別（抓点 / 装飾用モデル）。 */
 	enum class ELeePlacementKind : uint8
 	{
-		Hold,       //!< 抓点（BP_ClimbHold）
-		Rock,       //!< 岩体（LP_RocksandCliffs のメッシュ）
-		Decoration  //!< 装飾用モデル（衝突なし・抓点配置不可）
+		Hold,      //!< 抓点（BP_ClimbHold）
+		Decoration //!< 装飾用モデル（衝突なし・抓点配置不可）
 	};
+
+	/** @brief 抓握区块のリアルタイムドラッグ伸縮で操作する辺のビットマスク。 */
+	namespace GripBlockEdge
+	{
+		constexpr int32 MinY   = 1 << 0; //!< -Y 辺
+		constexpr int32 MaxY   = 1 << 1; //!< +Y 辺
+		constexpr int32 MinZ   = 1 << 2; //!< -Z 辺
+		constexpr int32 MaxZ   = 1 << 3; //!< +Z 辺
+		constexpr int32 DepthX = 1 << 4; //!< 世界 X 深度ハンドル（平面中心）
+	}
+
+	/** @brief 抓握区块をドラッグ伸縮するときの最小幅・最小高さ（cm）。 */
+	constexpr double MinGripBlockSizeCm = 10.0;
+	// 2026.12.10 Lee end
 	// 2026.12.05 李奕勋 end
 
 	/** @brief エディタモード ID。 */

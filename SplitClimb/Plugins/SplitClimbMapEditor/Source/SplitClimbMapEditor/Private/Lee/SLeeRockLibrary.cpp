@@ -1,6 +1,9 @@
 #include "Lee/SLeeRockLibrary.h"
 
 #include "Lee/LeeMapEditorTool.h"
+// 2026.12.11 Lee start
+#include "Lee/LeeMeshKind.h"
+// 2026.12.11 Lee end
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetThumbnail.h"
@@ -15,6 +18,11 @@
 #include "Modules/ModuleManager.h"
 #include "PropertyCustomizationHelpers.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+// 2026.12.11 Lee start
+#include "Framework/Commands/UIAction.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "Widgets/Input/SComboButton.h"
+// 2026.12.11 Lee end
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Layout/SBox.h"
@@ -87,6 +95,30 @@ namespace
 			ChildSlot
 			[
 				SNew(SVerticalBox)
+				// 2026.12.11 Lee start
+				// 未登録メッシュの既定分類コンボを上部へ常駐表示する
+				+ SVerticalBox::Slot().AutoHeight().Padding(10, 8, 10, 0)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)
+					[
+						SNew(STextBlock)
+						.Text(LOCTEXT("DefaultKindLabel", "未映射网格默认分类："))
+						.ToolTipText(LOCTEXT("DefaultKindTip", "未单独指定分类的静态网格拖入视口时自动采用此分类（保存在 Config/DefaultSplitClimbMapEditor.ini）"))
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SComboButton)
+						.ContentPadding(FMargin(8, 2))
+						.ButtonContent()
+						[
+							SNew(STextBlock)
+							.Text_Lambda([] { return LeeMeshKind::GetKindDisplayName(LeeMeshKind::GetDefaultKind()); })
+						]
+						.OnGetMenuContent(this, &SLeeRockLibrary::MakeDefaultKindMenu)
+					]
+				]
+				// 2026.12.11 Lee end
 				+ SVerticalBox::Slot().AutoHeight().Padding(10, 8)
 				[
 					SNew(SSearchBox)
@@ -148,12 +180,16 @@ namespace
 						.IsEnabled_Lambda([this] { return CanUseSelection(); })
 						.OnClicked(this, &SLeeRockLibrary::OpenMesh)
 					]
-					+ SWrapBox::Slot()
-					[
-						SNew(SButton).Text(LOCTEXT("Use", "用于摆放"))
-						.IsEnabled_Lambda([this] { return CanUseSelection(); })
-						.OnClicked(this, &SLeeRockLibrary::UseMesh)
-					]
+					// 2026.12.10 Lee start
+					// 普通岩体は一覧行からビューポートへ直接ドラッグ配置する原生フローへ一本化したため、
+					// 主パネルの岩体モードへ送る「用于摆放」ボタンを廃止する。元のコードは消さない
+					//+ SWrapBox::Slot()
+					//[
+					//	SNew(SButton).Text(LOCTEXT("Use", "用于摆放"))
+					//	.IsEnabled_Lambda([this] { return CanUseSelection(); })
+					//	.OnClicked(this, &SLeeRockLibrary::UseMesh)
+					//]
+					// 2026.12.10 Lee end
 					// 2026.12.05 李奕勋 start
 					+ SWrapBox::Slot()
 					[
@@ -169,6 +205,19 @@ namespace
 					SNew(STextBlock).AutoWrapText(true)
 					.Text_Lambda([this] { return Status; })
 				]
+				// 2026.12.10 Lee start
+				+ SVerticalBox::Slot().AutoHeight().Padding(10, 0, 10, 8)
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.ColorAndOpacity(FSlateColor(FLinearColor(0.6f, 0.6f, 0.6f)))
+					// 2026.12.11 Lee start
+					// 行ごとの分類マッピングと自動属性付与に合わせて案内文を更新する。元のコードは消さない
+					//.Text(LOCTEXT("DragHint", "提示：直接拖动列表项到关卡视口可摆放普通岩体；若需无碰撞装饰模型，选中后点「用于装饰摆放」。"))
+					.Text(LOCTEXT("DragHintWithKind", "提示：直接拖动列表项到关卡视口，将自动按该行分类写入标签与默认玩家碰撞；若需贴面附着摆放装饰，选中后点「用于装饰摆放」。"))
+					// 2026.12.11 Lee end
+				]
+				// 2026.12.10 Lee end
 			];
 			RefreshList();
 			IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
@@ -237,6 +286,40 @@ namespace
 						.Text(Row->Thumbnail ? Name : FText::Format(LOCTEXT("Missing", "{0}（素材不可用）"), Name))
 						.OverflowPolicy(ETextOverflowPolicy::Ellipsis)
 					]
+					// 2026.12.11 Lee start
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6, 2)
+					[
+						SNew(SComboButton)
+						.ContentPadding(FMargin(8, 2))
+						.ToolTipText_Lambda([Row]
+						{
+							const FSoftObjectPath SoftPath(Row->Path);
+							return LeeMeshKind::HasExplicitMeshKind(SoftPath)
+								? LOCTEXT("RowKindMappedTip", "已保存在项目共享分类映射（同时显示在「放置 Actor」对应分组）")
+								: LOCTEXT("RowKindFallbackTip", "当前沿用未映射网格默认分类；选择一项后将写入项目共享映射并加入「放置 Actor」分组");
+						})
+						.ButtonContent()
+						[
+							SNew(STextBlock)
+							.Text_Lambda([Row]
+							{
+								const FSoftObjectPath SoftPath(Row->Path);
+								LeeMeshKind::EKind ExplicitKind = LeeMeshKind::EKind::Wall;
+								if (LeeMeshKind::HasExplicitMeshKind(SoftPath, &ExplicitKind))
+								{
+									return LeeMeshKind::GetKindDisplayName(ExplicitKind);
+								}
+								return FText::Format(
+									LOCTEXT("RowKindDefaultFmt", "{0}（默认）"),
+									LeeMeshKind::GetKindDisplayName(LeeMeshKind::GetDefaultKind()));
+							})
+						]
+						.OnGetMenuContent_Lambda([this, Row]
+						{
+							return MakeRowKindMenu(Row);
+						})
+					]
+					// 2026.12.11 Lee end
 				];
 		}
 
@@ -248,13 +331,21 @@ namespace
 		/** @brief コンテンツブラウザで選択した単一メッシュを候補にする。 */
 		FReply PickBrowserSelection()
 		{
-			TArray<FAssetData> Assets;
-			FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"))
-				.Get().GetSelectedAssets(Assets);
-			if (Assets.Num() == 1 && Assets[0].AssetClassPath == UStaticMesh::StaticClass()->GetClassPathName())
+			// 2026.12.10 Lee start
+			// 主パネルと共通の FLeeMapEditorTool::TryGetSelectedContentBrowserStaticMesh を使用する。元のコードは消さない
+			//TArray<FAssetData> Assets;
+			//FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"))
+			//	.Get().GetSelectedAssets(Assets);
+			//if (Assets.Num() == 1 && Assets[0].AssetClassPath == UStaticMesh::StaticClass()->GetClassPathName())
+			//{
+			//	CandidateChanged(Assets[0]);
+			//}
+			FAssetData SelectedAsset;
+			if (FLeeMapEditorTool::TryGetSelectedContentBrowserStaticMesh(SelectedAsset))
 			{
-				CandidateChanged(Assets[0]);
+				CandidateChanged(SelectedAsset);
 			}
+			// 2026.12.10 Lee end
 			else
 			{
 				Status = LOCTEXT("BrowserSelectionRequired", "请在内容浏览器中选中一个静态网格");
@@ -379,21 +470,24 @@ namespace
 			return FReply::Handled();
 		}
 
-		FReply UseMesh()
-		{
-			if (const FRockRowPtr Row = Selected(); Row && Cast<UStaticMesh>(Row->Asset.GetAsset()))
-			{
-				Tool->SetPlacementKind(LeeMapEditor::ELeePlacementKind::Rock);
-				Tool->SetRockMesh({ FText::GetEmpty(), Row->Path, Row->Name, false });
-				Status = FText::Format(LOCTEXT("Using", "已选用 {0}。在抓点布置面板启用视口工具后即可摆放。"),
-					FText::FromString(Row->Name));
-			}
-			else
-			{
-				Status = LOCTEXT("UseFailed", "无法加载该静态网格");
-			}
-			return FReply::Handled();
-		}
+		// 2026.12.10 Lee start
+		// 普通岩体配置モード廃止に伴い未使用。元のコードは消さない
+		//FReply UseMesh()
+		//{
+		//	if (const FRockRowPtr Row = Selected(); Row && Cast<UStaticMesh>(Row->Asset.GetAsset()))
+		//	{
+		//		Tool->SetPlacementKind(LeeMapEditor::ELeePlacementKind::Rock);
+		//		Tool->SetRockMesh({ FText::GetEmpty(), Row->Path, Row->Name, false });
+		//		Status = FText::Format(LOCTEXT("Using", "已选用 {0}。在抓点布置面板启用视口工具后即可摆放。"),
+		//			FText::FromString(Row->Name));
+		//	}
+		//	else
+		//	{
+		//		Status = LOCTEXT("UseFailed", "无法加载该静态网格");
+		//	}
+		//	return FReply::Handled();
+		//}
+		// 2026.12.10 Lee end
 
 		// 2026.12.05 李奕勋 start
 		/**
@@ -419,6 +513,80 @@ namespace
 			return FReply::Handled();
 		}
 		// 2026.12.05 李奕勋 end
+
+		// 2026.12.11 Lee start
+		/** @brief 未登録メッシュの既定分類メニューを生成する。 */
+		TSharedRef<SWidget> MakeDefaultKindMenu()
+		{
+			FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection*/ true, nullptr);
+			const LeeMeshKind::EKind Kinds[] = {
+				LeeMeshKind::EKind::Platform,
+				LeeMeshKind::EKind::Wall,
+				LeeMeshKind::EKind::Hold,
+				LeeMeshKind::EKind::Decoration
+			};
+			for (const LeeMeshKind::EKind Kind : Kinds)
+			{
+				const FText Label = LeeMeshKind::GetKindDisplayName(Kind);
+				MenuBuilder.AddMenuEntry(
+					Label,
+					Label,
+					FSlateIcon(),
+					FUIAction(FExecuteAction::CreateLambda([this, Kind, Label]
+					{
+						if (LeeMeshKind::SetDefaultKind(Kind))
+						{
+							Status = FText::Format(LOCTEXT("DefaultKindSaved", "未映射网格默认分类已设为「{0}」"), Label);
+						}
+						else
+						{
+							Status = LOCTEXT("DefaultKindSaveFailed", "无法写入项目分类映射配置文件");
+						}
+					})));
+			}
+			return MenuBuilder.MakeWidget();
+		}
+
+		/** @brief 素材行ごとの分類選択メニューを生成する。 */
+		TSharedRef<SWidget> MakeRowKindMenu(const FRockRowPtr& Row)
+		{
+			FMenuBuilder MenuBuilder(/*bInShouldCloseWindowAfterMenuSelection*/ true, nullptr);
+			if (!Row.IsValid())
+			{
+				return MenuBuilder.MakeWidget();
+			}
+
+			const LeeMeshKind::EKind Kinds[] = {
+				LeeMeshKind::EKind::Platform,
+				LeeMeshKind::EKind::Wall,
+				LeeMeshKind::EKind::Hold,
+				LeeMeshKind::EKind::Decoration
+			};
+			for (const LeeMeshKind::EKind Kind : Kinds)
+			{
+				const FText Label = LeeMeshKind::GetKindDisplayName(Kind);
+				MenuBuilder.AddMenuEntry(
+					Label,
+					Label,
+					FSlateIcon(),
+					FUIAction(FExecuteAction::CreateLambda([this, Row, Kind, Label]
+					{
+						if (LeeMeshKind::SetMeshKind(FSoftObjectPath(Row->Path), Kind))
+						{
+							Status = FText::Format(
+								LOCTEXT("RowKindSaved", "已将 {0} 设为「{1}」（「放置 Actor」分组已同步更新）"),
+								FText::FromString(Row->Name),
+								Label);
+						}
+						else
+						{
+							Status = LOCTEXT("RowKindSaveFailed", "无法保存网格分类映射");
+						}
+					})));
+			}
+			return MenuBuilder.MakeWidget();
+		}
+		// 2026.12.11 Lee end
 
 		TSharedPtr<FLeeMapEditorTool> Tool;
 		TSharedPtr<FAssetThumbnailPool> ThumbnailPool;

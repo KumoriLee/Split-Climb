@@ -259,16 +259,19 @@ public:
 	 */
 	static bool CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEditor::FLeeGripPlaneMigrateResult& OutResult);
 
-	/**
-	 * @brief レベルの抓握平面の世界 X を、抓点に保存済みの値から解決する。
-	 *        複数の値がある場合は最も多くの抓点が共有する値を返す（同数なら値が小さい方）。
-	 * @param World 対象の編集ワールド。
-	 * @param OutPlaneX 解決した平面 X（cm）。
-	 * @param OutSource 由来の説明文。
-	 * @param OutHoldCount 有効な平面 X を保存している抓点数。
-	 * @return 保存済みの平面 X が 1 つでもあれば true。
-	 */
-	static bool ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount);
+	// 2026.12.10 Lee start
+	// ResolveDefaultBlockPlaneX への単純な転送ラッパーだったため廃止。呼び出し側は直接 ResolveDefaultBlockPlaneX を使う。元のコードは消さない
+	///**
+	// * @brief レベルの抓握平面の世界 X を、抓点に保存済みの値から解決する。
+	// *        複数の値がある場合は最も多くの抓点が共有する値を返す（同数なら値が小さい方）。
+	// * @param World 対象の編集ワールド。
+	// * @param OutPlaneX 解決した平面 X（cm）。
+	// * @param OutSource 由来の説明文。
+	// * @param OutHoldCount 有効な平面 X を保存している抓点数。
+	// * @return 保存済みの平面 X が 1 つでもあれば true。
+	// */
+	//static bool ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount);
+	// 2026.12.10 Lee end
 
 	// 2026.12.05 李奕勋 start
 	/**

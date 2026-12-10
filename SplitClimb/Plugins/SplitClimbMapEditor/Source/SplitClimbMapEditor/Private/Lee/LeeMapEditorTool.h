@@ -33,6 +33,9 @@ struct FPropertyChangedEvent;
 // 2026.12.05 李奕勋 end
 struct FViewportClick;
 struct FLeeRockAssetEntry;
+// 2026.12.10 Lee start
+struct FAssetData;
+// 2026.12.10 Lee end
 
 /**
  * @brief SplitClimb マップエディタツールの本体。配置状態・パラメータ・測量・検査・適用を管理する。
@@ -157,14 +160,20 @@ public:
 	/** @brief 原生配置カテゴリ一覧を返す（アセット欠損でもカテゴリは常に表示される）。 */
 	static const TArray<FLeeRockAssetEntry>& GetRockEntries();
 
-	/** @brief 原生配置するメッシュを選択する。 */
-	void SetRockMesh(const FLeeRockAssetEntry& Entry);
+	// 2026.12.10 Lee start
+	/** @brief コンテンツブラウザで単一選択中の静的メッシュを取得する（素材ウィンドウと主パネルで共用）。 */
+	static bool TryGetSelectedContentBrowserStaticMesh(FAssetData& OutAsset);
 
-	/** @brief 現在選択中の原生配置メッシュ（未選択なら nullptr）。 */
-	UStaticMesh* GetRockMesh() const;
-
-	/** @brief 選択中の原生配置エントリのインデックス（未選択なら -1）。 */
-	int32 GetRockEntryIndex() const { return RockEntryIndex; }
+	// 主パネルの岩体配置モードは Place Actors / 岩壁素材ウィンドウへ一本化したため廃止。元のコードは消さない
+	///** @brief 原生配置するメッシュを選択する。 */
+	//void SetRockMesh(const FLeeRockAssetEntry& Entry);
+	//
+	///** @brief 現在選択中の原生配置メッシュ（未選択なら nullptr）。 */
+	//UStaticMesh* GetRockMesh() const;
+	//
+	///** @brief 選択中の原生配置エントリのインデックス（未選択なら -1）。 */
+	//int32 GetRockEntryIndex() const { return RockEntryIndex; }
+	// 2026.12.10 Lee end
 
 	// 2026.12.05 李奕勋 start
 	// ---------------------------------------------------------------
@@ -174,8 +183,11 @@ public:
 	/** @brief 装飾用静的メッシュを直接設定する。 */
 	void SetDecorationMesh(UStaticMesh* InMesh);
 
-	/** @brief アセットパスから装飾用静的メッシュを読み込んで設定する。 */
-	void SetDecorationMeshByPath(const FString& InAssetPath);
+	// 2026.12.10 Lee start
+	// 呼び出し元がないため廃止。元のコードは消さない
+	///** @brief アセットパスから装飾用静的メッシュを読み込んで設定する。 */
+	//void SetDecorationMeshByPath(const FString& InAssetPath);
+	// 2026.12.10 Lee end
 
 	/** @brief 現在選択中の装飾用静的メッシュ（未選択なら nullptr）。 */
 	UStaticMesh* GetDecorationMesh() const { return DecorationMesh; }
@@ -276,8 +288,14 @@ public:
 	/** @brief 抓点を生成または変更する（単一トランザクション＝一度の undo）。 */
 	FString ApplyHold();
 
-	/** @brief 岩体メッシュを生成する（単一トランザクション）。 */
-	FString ApplyRock();
+	// 2026.12.10 Lee start
+	// 普通岩体は Place Actors / 岩壁素材ウィンドウからのドラッグ配置へ一本化したため廃止。元のコードは消さない
+	///** @brief 岩体メッシュを生成する（単一トランザクション）。 */
+	//FString ApplyRock();
+
+	/** @brief 直近の適用操作結果（成功・烘焙結果・失敗理由）を返す。 */
+	const FString& GetLastActionResult() const { return LastActionResult; }
+	// 2026.12.10 Lee end
 
 	// 2026.12.05 李奕勋 start
 	/** @brief 装飾モデルを生成する（単一トランザクション、無碰撞）。 */
@@ -336,14 +354,17 @@ public:
 	/** @brief 編集モードを切り替えず、保存された抓握平面をビューポートに描く。 */
 	void RenderRoutePlanePreview(FPrimitiveDrawInterface* PDI);
 
-	/**
-	 * @brief 現在の編集ワールドの抓握平面の世界 X を、抓点に保存済みの値から解決する。
-	 *        移行前のレベル（平面 X が未決定）では false を返す。レベルは変更しない。
-	 * @param OutPlaneX 解決した平面 X（cm）。
-	 * @param OutSource 由来の説明文（パネル表示用）。
-	 * @return 平面 X が保存済みの抓点が 1 つでもあれば true。
-	 */
-	bool ResolveGripPlane(double& OutPlaneX, FString& OutSource) const;
+	// 2026.12.10 Lee start
+	// 区块化後は GetGripBlockStatus / GetActiveGripBlockPlaneX へ移行し呼び出し元がないため廃止。元のコードは消さない
+	///**
+	// * @brief 現在の編集ワールドの抓握平面の世界 X を、抓点に保存済みの値から解決する。
+	// *        移行前のレベル（平面 X が未決定）では false を返す。レベルは変更しない。
+	// * @param OutPlaneX 解決した平面 X（cm）。
+	// * @param OutSource 由来の説明文（パネル表示用）。
+	// * @return 平面 X が保存済みの抓点が 1 つでもあれば true。
+	// */
+	//bool ResolveGripPlane(double& OutPlaneX, FString& OutSource) const;
+	// 2026.12.10 Lee end
 
 	/**
 	 * @brief 現在の編集ワールドの全抓点が抓握平面（固定 X）を持つようにする（自動移行・冪等）。
@@ -381,16 +402,22 @@ public:
 	// 検査
 	// ---------------------------------------------------------------
 
-	/** @brief 検査クエリモードを設定する。 */
-	void SetCheckMode(LeeMapEditor::ELeeCheckMode InMode);
-
-	LeeMapEditor::ELeeCheckMode GetCheckMode() const { return CheckMode; }
-
-	/** @brief 検査ボックスのクエリを実行する（読み取り専用）。 */
+	// 2026.12.10 Lee start
+	// 検査は盒体設定＋抓握平面の ±X 往復 Climbable クエリ 1 本へ統合した。
+	// SetCheckMode / RunReverseProbe は使用しない。元のコードは消さない
+	///** @brief 検査クエリモードを設定する。 */
+	//void SetCheckMode(LeeMapEditor::ELeeCheckMode InMode);
+	//
+	//LeeMapEditor::ELeeCheckMode GetCheckMode() const { return CheckMode; }
+	//
+	///** @brief 検査ボックスのクエリを実行する（読み取り専用）。 */
+	//const LeeMapEditor::FLeeCheckResult& RunCheck();
+	//
+	///** @brief 盒体の外側から逆方向クエリを行い、最初の命中を確認する。 */
+	//const LeeMapEditor::FLeeCheckResult& RunReverseProbe();
+	/** @brief 対象抓点の盒体設定および抓握平面の ±X 往復 Climbable 命中を一括検査する（読み取り専用）。 */
 	const LeeMapEditor::FLeeCheckResult& RunCheck();
-
-	/** @brief 盒体の外側から逆方向クエリを行い、最初の命中を確認する。 */
-	const LeeMapEditor::FLeeCheckResult& RunReverseProbe();
+	// 2026.12.10 Lee end
 
 	/** @brief 直近の検査結果（未実行時は未実行状態）。 */
 	const LeeMapEditor::FLeeCheckResult& GetLastCheckResult() const { return LastCheck; }
@@ -412,8 +439,14 @@ public:
 	/** @brief 抓点クラスを解決する（BP_ClimbHold 生成クラス、欠損時は nullptr）。 */
 	UClass* ResolveHoldClass();
 
-	/** @brief BP_ClimbHold が欠損しているか。 */
-	bool IsUsingFallbackHoldClass() const { return bUsingFallbackHoldClass; }
+	// 2026.12.10 Lee start
+	// 呼び出し元がないため廃止。元のコードは消さない
+	///** @brief BP_ClimbHold が欠損しているか。 */
+	//bool IsUsingFallbackHoldClass() const { return bUsingFallbackHoldClass; }
+
+	/** @brief 抓点アクタが所属する抓握区块の表示名（默认 / 区块名 / 失效）を返す。 */
+	FString GetHoldBlockDisplayName(const AActor* InHoldActor) const;
+	// 2026.12.10 Lee end
 
 	/** @brief パネル表示用の状態テキスト（複数行）。 */
 	FString BuildStatusText();
@@ -425,8 +458,15 @@ private:
 	/** @brief 面への可視性レイキャスト（抓点アクタと編集対象を無視）。 */
 	bool SurfaceTrace(UWorld* InWorld, const FVector& InStart, const FVector& InDir, FHitResult& OutHit);
 
-	/** @brief Climbable チャンネルでのレイキャスト（抓点拾取用、呼び出し側で真の抓点にフィルタする）。 */
-	bool HoldPickTrace(UWorld* InWorld, const FVector& InStart, const FVector& InDir, FHitResult& OutHit);
+	// 2026.12.10 Lee start
+	// 盒体の Climbable Ignore 化後は PickHoldActorByRay のみ使用するため廃止。元のコードは消さない
+	///** @brief Climbable チャンネルでのレイキャスト（抓点拾取用、呼び出し側で真の抓点にフィルタする）。 */
+	//bool HoldPickTrace(UWorld* InWorld, const FVector& InStart, const FVector& InDir, FHitResult& OutHit);
+
+	/** @brief スクリーン座標からワールドレイ（起点・正規化方向）を計算する。 */
+	bool ComputeViewportRay(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InX, int32 InY,
+		FVector& OutRayStart, FVector& OutRayDir, bool& OutIsOrtho) const;
+	// 2026.12.10 Lee end
 
 	// 2026.12.01 李奕勋 start
 	/**
@@ -603,11 +643,14 @@ private:
 	 */
 	void RunGripPlaneCheck(const FString& InConfigLine, bool bInConfigOk);
 
-	/**
-	 * @brief Climbable モードの外側逆引き（盒法線の代わり）。
-	 *        平面の代表点から、プレイヤー側（-X）とその反対側（+X）の両方へレイを飛ばす。
-	 */
-	void RunGripPlaneReverseProbe();
+	// 2026.12.10 Lee start
+	// RunGripPlaneCheck に統合したため廃止。元のコードは消さない
+	///**
+	// * @brief Climbable モードの外側逆引き（盒法線の代わり）。
+	// *        平面の代表点から、プレイヤー側（-X）とその反対側（+X）の両方へレイを飛ばす。
+	// */
+	//void RunGripPlaneReverseProbe();
+	// 2026.12.10 Lee end
 	// 2026.12.05 李奕勋 end
 
 	/** @brief 状態変化を通知する。 */
@@ -621,8 +664,11 @@ public:
 	// 描画補助（モードから参照）
 	// ---------------------------------------------------------------
 
-	/** @brief 編集対象の元姿勢（編集時のゴースト表示用）。 */
-	bool GetEditTargetOriginalTransform(FTransform& OutTransform) const { OutTransform = EditTargetOriginalTransform; return EditTarget.IsValid(); }
+	// 2026.12.10 Lee start
+	// 外部からの呼び出し元がないため廃止。元のコードは消さない
+	///** @brief 編集対象の元姿勢（編集時のゴースト表示用）。 */
+	//bool GetEditTargetOriginalTransform(FTransform& OutTransform) const { OutTransform = EditTargetOriginalTransform; return EditTarget.IsValid(); }
+	// 2026.12.10 Lee end
 
 	// 2026.12.05 李奕勋 start
 	// ---------------------------------------------------------------
@@ -696,6 +742,66 @@ public:
 	FString SetActiveGripBlockSize(const TOptional<FVector2D>& InSize);
 	// 2026.12.09 李奕勋 end
 
+	// 2026.12.10 Lee start
+	// ---------------------------------------------------------------
+	// 抓握区块の軽量参照・リアルタイムドラッグ伸縮（パネル＋ビューポート 8 ハンドル）
+	// ---------------------------------------------------------------
+
+	/** @brief 活動中の明示区块の平面 X（cm）を全レベル走査なしで直接返す。既定区块や未解決時は空。 */
+	TOptional<double> GetActiveGripBlockPlaneX() const;
+
+	/** @brief 活動中の区块の表示名（既定またはマーカー名）を軽量に返す。 */
+	FString GetActiveGripBlockName() const;
+
+	/** @brief 活動中の明示区块について、現在の表示用世界 YZ 範囲（プレビュー＞手動＞自動範囲）を返す。 */
+	TOptional<FBox2D> GetActiveGripBlockDisplayBounds(double* OutPlaneX = nullptr) const;
+
+	/** @brief パネル表示用の有効幅・高さ（プレビュー中＞手動＞現在の自動範囲、既定区块は空）。 */
+	TOptional<FVector2D> GetActiveGripBlockEffectiveSize() const;
+
+	/** @brief 区块操作の統一フィードバック文を返す。 */
+	const FString& GetLastGripBlockFeedback() const { return LastGripBlockFeedback; }
+
+	/** @brief パネルのスライダー操作中に、トランザクション・再烘焙なしで区块サイズをリアルタイムプレビューする。 */
+	void PreviewActiveGripBlockSize(const FVector2D& InSize);
+
+	/** @brief パネルまたはビューポートでのサイズプレビューを確定し、単一トランザクションで再烘焙する。 */
+	FString CommitGripBlockSizePreview();
+
+	/** @brief パネルのスライダー操作中に、トランザクション・再烘焙なしで区块深度（世界 X）をリアルタイムプレビューする。 */
+	void PreviewActiveGripBlockDepth(double InDepthX);
+
+	/** @brief パネルまたはビューポートでの深度（世界 X）プレビューを確定し、単一トランザクションで再投影する。 */
+	FString CommitGripBlockDepthPreview();
+
+	/** @brief 進行中の区块サイズ・深度プレビュー／ビューポートドラッグを破棄する。 */
+	void CancelGripBlockSizePreview();
+
+	/** @brief 活動中の明示区块へ指定の世界 YZ 範囲を単一トランザクションで適用する（空で自動範囲へ復帰）。 */
+	FString SetActiveGripBlockBounds(const TOptional<FBox2D>& InBounds);
+
+	/** @brief 活動中の明示区块の 4 辺中点＋4 角点にドラッグ伸縮ハンドルと HitProxy を描画する。 */
+	void RenderGripBlockHandles(FPrimitiveDrawInterface* PDI);
+
+	/** @brief 区块サイズのリアルタイム伸縮中にビューポート HUD へ現在寸法を表示する。 */
+	void DrawGripPlaneHUD(FEditorViewportClient* InViewportClient, FViewport* InViewport, const FSceneView* InView, FCanvas* Canvas);
+
+	/** @brief ビューポートの区块ハンドル押下・解放・Esc 取消を処理する。 */
+	bool TryHandleGripBlockViewportInputKey(FEditorViewportClient* InViewportClient, FViewport* InViewport, FKey InKey, EInputEvent InEvent);
+
+	/** @brief ビューポートで区块ハンドルをドラッグ中のマウス移動を処理する。 */
+	bool HandleGripBlockViewportMouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY);
+
+	/** @brief ビューポートで区块ハンドルをドラッグ中か。 */
+	bool IsDraggingGripBlockViewport() const { return bDraggingGripBlockViewport; }
+
+	/** @brief ハンドル解放直後の残余 HandleClick を遮蔽すべきか。 */
+	bool ShouldSuppressGripBlockClick() const { return bDraggingGripBlockViewport || bSuppressNextGripBlockClick; }
+
+	/** @brief 残余 HandleClick の遮蔽フラグをクリアする。 */
+	void ClearSuppressGripBlockClick() { bSuppressNextGripBlockClick = false; }
+	// 2026.12.10 Lee end
+
 private:
 	// モード・拾取状態
 	bool bModeActive = false;                              //!< エディタモード有効フラグ
@@ -741,19 +847,40 @@ private:
 	TArray<LeeMapEditor::FLeeMeasureEntry> Measurements;   //!< 最新測量結果
 
 	// 検査
-	LeeMapEditor::ELeeCheckMode CheckMode = LeeMapEditor::ELeeCheckMode::Climbable; //!< 検査モード
+	// 2026.12.10 Lee start
+	// 検査は単一モードへ統合したため CheckMode は使用しない。元のコードは消さない
+	//LeeMapEditor::ELeeCheckMode CheckMode = LeeMapEditor::ELeeCheckMode::Climbable; //!< 検査モード
+	// 2026.12.10 Lee end
 	LeeMapEditor::FLeeCheckResult LastCheck;               //!< 直近の検査結果
 
 	// アセット（GCObject で TObjectPtr により保護する）
 	TObjectPtr<UBlueprint> HoldBlueprint = nullptr;        //!< BP_ClimbHold
 	bool bUsingFallbackHoldClass = false;                  //!< BP 欠損フラグ
-	int32 RockEntryIndex = INDEX_NONE;                     //!< 選択中の原生配置エントリ
-
-	TObjectPtr<UStaticMesh> RockMesh = nullptr;            //!< 選択中の原生配置メッシュ
+	// 2026.12.10 Lee start
+	// 普通岩体配置モード廃止に伴い未使用。元のコードは消さない
+	//int32 RockEntryIndex = INDEX_NONE;                     //!< 選択中の原生配置エントリ
+	//
+	//TObjectPtr<UStaticMesh> RockMesh = nullptr;            //!< 選択中の原生配置メッシュ
+	// 2026.12.10 Lee end
 	// 2026.12.05 李奕勋 start
 	TObjectPtr<UStaticMesh> DecorationMesh = nullptr;      //!< 選択中の装飾用静的メッシュ
 	FString LastNoticeMessage;                             //!< 直近の操作拒否・警告メッセージ（状態欄表示用）
 	// 2026.12.05 李奕勋 end
+
+	// 2026.12.10 Lee start
+	FString LastActionResult;                              //!< 直近の適用操作結果（パネル結果欄表示用）
+	FString LastGripBlockFeedback;                         //!< 区块操作の統一フィードバック文
+	FGuid PreviewGripBlockId;                              //!< リアルタイム伸縮・深度プレビュー中の区块 ID
+	TOptional<FBox2D> PreviewGripBlockBounds;              //!< リアルタイム伸縮プレビュー中の世界 YZ 範囲
+	TOptional<double> PreviewGripBlockPlaneX;              //!< リアルタイム深度プレビュー中の世界 X（cm）
+	bool bDraggingGripBlockViewport = false;               //!< ビューポートで区块ハンドルをドラッグ中か
+	bool bSuppressNextGripBlockClick = false;              //!< ハンドル解放直後の HandleClick 遮蔽用
+	int32 DragGripBlockEdgeMask = 0;                       //!< ドラッグ中の辺・深度マスク
+	double DragGripBlockPlaneX = 0.0;                      //!< ドラッグ開始時の区块世界 X
+	double DragGripBlockDepthGrabOffset = 0.0;             //!< 深度ドラッグ開始時の X 軸基準オフセット
+	FBox2D DragGripBlockStartBounds = FBox2D(ForceInit);   //!< ドラッグ開始時の世界 YZ 範囲
+	FVector2D DragGripBlockGrabOffset = FVector2D::ZeroVector; //!< ドラッグ開始時のハンドル基準オフセット
+	// 2026.12.10 Lee end
 
 	// 2026.12.05 李奕勋 start
 	FGuid ActiveGripBlockId;                               //!< 現在の抓握区块（無効 GUID = 既定）。取得時は同層マーカーを検証
