@@ -5,6 +5,9 @@
 #include "Components/PrimitiveComponent.h"
 // 2026.12.05 李奕勋 end
 #include "Components/StaticMeshComponent.h"
+// 2026.12.09 李奕勋 start
+#include "CoreGlobals.h"
+// 2026.12.09 李奕勋 end
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
 #include "MeshDescription.h"
@@ -110,6 +113,68 @@ ATargetPoint* LeeClimbSurfaceBake::FindGripBlockMarker(ULevel* Level, const FGui
 }
 // 2026.12.05 李奕勋 end
 
+// 2026.12.09 李奕勋 start
+namespace
+{
+	/** @brief 区块の世界 YZ 境界をマーカーに保存するタグの接頭辞。 */
+	const TCHAR* const BlockBoundsTagPrefix = TEXT("LeeClimbGripBounds=");
+}
+
+TOptional<FBox2D> LeeClimbSurfaceBake::ReadBlockBounds(const ATargetPoint* Marker)
+{
+	if (!IsValid(Marker) || !Marker->bIsEditorOnlyActor || !Marker->ActorHasTag(BlockMarkerTag))
+	{
+		return {};
+	}
+
+	for (const FName& Tag : Marker->Tags)
+	{
+		FString Value = Tag.ToString();
+		if (!Value.RemoveFromStart(BlockBoundsTagPrefix))
+		{
+			continue;
+		}
+
+		TArray<FString> Fields;
+		Value.ParseIntoArray(Fields, TEXT(","), false);
+		FVector2D Min;
+		FVector2D Max;
+		if (Fields.Num() == 4
+			&& LexTryParseString(Min.X, *Fields[0]) && LexTryParseString(Min.Y, *Fields[1])
+			&& LexTryParseString(Max.X, *Fields[2]) && LexTryParseString(Max.Y, *Fields[3])
+			&& FMath::IsFinite(Min.X) && FMath::IsFinite(Min.Y)
+			&& FMath::IsFinite(Max.X) && FMath::IsFinite(Max.Y)
+			&& FMath::IsFinite(Max.X - Min.X) && FMath::IsFinite(Max.Y - Min.Y)
+			&& Max.X > Min.X && Max.Y > Min.Y)
+		{
+			return FBox2D(Min, Max);
+		}
+	}
+	return {};
+}
+
+TOptional<FBox2D> LeeClimbSurfaceBake::ReadHoldBlockBounds(const AActor* Hold)
+{
+	const TOptional<FGuid> BlockId = ReadHoldBlockId(Hold);
+	return BlockId.IsSet() ? ReadBlockBounds(FindGripBlockMarker(Hold->GetLevel(), *BlockId)) : TOptional<FBox2D>();
+}
+
+void LeeClimbSurfaceBake::SetBlockBounds(ATargetPoint& Marker, const TOptional<FBox2D>& Bounds)
+{
+	Marker.Modify();
+	Marker.Tags.RemoveAll([](const FName& Tag)
+	{
+		return Tag.ToString().StartsWith(BlockBoundsTagPrefix);
+	});
+
+	if (Bounds.IsSet())
+	{
+		Marker.Tags.Add(FName(*FString::Printf(TEXT("%s%.17g,%.17g,%.17g,%.17g"), BlockBoundsTagPrefix,
+			Bounds->Min.X, Bounds->Min.Y, Bounds->Max.X, Bounds->Max.Y)));
+	}
+}
+// 2026.12.09 李奕勋 end
+
 namespace
 {
 	/** @brief 朝外（盒体局所 +Y）とみなす法線・Up の最小ドット積（約 0.57 度以上の傾き）。 */
@@ -125,7 +190,11 @@ namespace
 	 * @param PlaneNormal 平面の外向き法線（単位ベクトル）。
 	 * @param PlaneD 平面式 Normal·X = D。
 	 */
-	void ClipPolygonByPlane(TArray<FVector>& InOutVerts, const FVector& PlaneNormal, const double PlaneD)
+	// 2026.12.09 李奕勋 start
+	//void ClipPolygonByPlane(TArray<FVector>& InOutVerts, const FVector& PlaneNormal, const double PlaneD)
+	void ClipPolygonByPlane(TArray<FVector>& InOutVerts, const FVector& PlaneNormal, const double PlaneD,
+		const double Tolerance = KINDA_SMALL_NUMBER)
+	// 2026.12.09 李奕勋 end
 	{
 		if (InOutVerts.Num() < 3)
 		{
@@ -143,8 +212,12 @@ namespace
 			const FVector& Next = InOutVerts[(Idx + 1) % Count];
 			const double CurrentDist = FVector::DotProduct(PlaneNormal, Current) - PlaneD;
 			const double NextDist = FVector::DotProduct(PlaneNormal, Next) - PlaneD;
-			const bool bCurrentInside = CurrentDist <= KINDA_SMALL_NUMBER;
-			const bool bNextInside = NextDist <= KINDA_SMALL_NUMBER;
+			// 2026.12.09 李奕勋 start
+			//const bool bCurrentInside = CurrentDist <= KINDA_SMALL_NUMBER;
+			//const bool bNextInside = NextDist <= KINDA_SMALL_NUMBER;
+			const bool bCurrentInside = CurrentDist <= Tolerance;
+			const bool bNextInside = NextDist <= Tolerance;
+			// 2026.12.09 李奕勋 end
 
 			if (bCurrentInside)
 			{
@@ -410,6 +483,16 @@ namespace
 		TArray<UProceduralMeshComponent*> SurfaceComps;
 		CollectSurfaceComponents(Hold, SurfaceComps);
 		OutPlan.bHasSurfaceComponent = (SurfaceComps.Num() > 0);
+
+		// 2026.12.09 李奕勋 start
+		/** @brief 手動範囲で裁切済みの生成面は再烘焙のソースとして使わない。 */
+		if (LeeClimbSurfaceBake::ReadHoldBlockBounds(Hold).IsSet())
+		{
+			OutPlan.bKeepExistingCollision = !LeeClimbSurfaceBake::ClipAttachedRock(Hold, OutPlan.WorldVertices, OutPlan.Source);
+			OutPlan.bHasGeometry = !OutPlan.bKeepExistingCollision && !OutPlan.WorldVertices.IsEmpty();
+			return;
+		}
+		// 2026.12.09 李奕勋 end
 
 		// 2026.12.05 李奕勋 start
 		//const auto TrySavedGeometry = [Hold, &OutPlan]() -> bool
@@ -1075,7 +1158,22 @@ UBoxComponent* LeeClimbSurfaceBake::GetHoldBox(AActor* Hold)
 	return BoxComp;
 }
 
-bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, const TArray<FVector>& InWorldVertices, FString& OutMessage)
+// 2026.12.09 李奕勋 start
+bool LeeClimbSurfaceBake::ClipAttachedRock(AActor* Hold, TArray<FVector>& OutWorldVertices, FString& OutMessage)
+{
+	UStaticMeshComponent* Rock = ResolveAttachRock(Hold);
+	if (!IsValid(Rock))
+	{
+		OutWorldVertices.Reset();
+		OutMessage = TEXT("抓点未贴附到有效的静态网格岩体");
+		return false;
+	}
+	return ClipRockToWorld(Hold, Rock, OutWorldVertices, OutMessage);
+}
+
+//bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, const TArray<FVector>& InWorldVertices, FString& OutMessage)
+bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, const TArray<FVector>& InSourceVertices, FString& OutMessage)
+// 2026.12.09 李奕勋 end
 {
 	OutMessage.Reset();
 
@@ -1101,6 +1199,32 @@ bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, co
 
 	// YZ 平面へ潰れたときの退化判定（投影後の 2 倍面積の二乗、cm^4）。裁切時の MinAreaSq と同じ閾値。
 	constexpr double MinProjectedAreaSq = 1.0e-10;
+
+	// 2026.12.09 李奕勋 start
+	/** @brief 投影前に世界 YZ の四辺で各三角形を裁切し、頂点順を保って再三角形化する。 */
+	const TOptional<FBox2D> Bounds = ReadHoldBlockBounds(Hold);
+	TArray<FVector> ClippedVertices;
+	if (Bounds.IsSet())
+	{
+		TArray<FVector> Polygon;
+		for (int32 Base = 0; Base + 2 < InSourceVertices.Num(); Base += 3)
+		{
+			Polygon.Reset();
+			Polygon.Append(InSourceVertices.GetData() + Base, 3);
+			ClipPolygonByPlane(Polygon, FVector(0.0, 1.0, 0.0), Bounds->Max.X, 0.0);
+			ClipPolygonByPlane(Polygon, FVector(0.0, -1.0, 0.0), -Bounds->Min.X, 0.0);
+			ClipPolygonByPlane(Polygon, FVector(0.0, 0.0, 1.0), Bounds->Max.Y, 0.0);
+			ClipPolygonByPlane(Polygon, FVector(0.0, 0.0, -1.0), -Bounds->Min.Y, 0.0);
+			for (int32 Index = 1; Index + 1 < Polygon.Num(); ++Index)
+			{
+				ClippedVertices.Add(Polygon[0]);
+				ClippedVertices.Add(Polygon[Index]);
+				ClippedVertices.Add(Polygon[Index + 1]);
+			}
+		}
+	}
+	const TArray<FVector>& InWorldVertices = Bounds.IsSet() ? ClippedVertices : InSourceVertices;
+	// 2026.12.09 李奕勋 end
 
 	// 第 1 パス：退化の除外と、投影範囲の YZ 包囲箱を求める。
 	// NormalX は UE 正面向き規約と同じ外積 (C-A)×(B-A) の X 成分で、負なら外向き法線が世界 -X。
@@ -1186,10 +1310,23 @@ bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, co
 	{
 		TargetComp = SurfaceComps[0];
 		TargetComp->Modify();
+		// 2026.12.09 李奕勋 start
+		/** @brief Undo が参照する旧 BodySetup を保持し、現在のメッシュには別の形状を作る。 */
+		if (GUndo)
+		{
+			TargetComp->ProcMeshBodySetup = nullptr;
+		}
+		// 2026.12.09 李奕勋 end
 		TargetComp->ClearAllMeshSections();
 		for (int32 Index = 1; Index < SurfaceComps.Num(); ++Index)
 		{
 			SurfaceComps[Index]->Modify();
+			// 2026.12.09 李奕勋 start
+			if (GUndo)
+			{
+				SurfaceComps[Index]->ProcMeshBodySetup = nullptr;
+			}
+			// 2026.12.09 李奕勋 end
 			SurfaceComps[Index]->ClearAllMeshSections();
 			SurfaceComps[Index]->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		}
@@ -1265,6 +1402,13 @@ bool LeeClimbSurfaceBake::BakeToLevelPlane(AActor* Hold, const bool bPreferSaved
 	Plan.Label = Hold->GetActorLabel();
 	Plan.BoxCenter = BoxComp->GetComponentLocation();
 	CollectPlanGeometry(Hold, bPreferSavedGeometry, Plan);
+	// 2026.12.09 李奕勋 start
+	if (Plan.bKeepExistingCollision)
+	{
+		OutMessage = Plan.Source;
+		return false;
+	}
+	// 2026.12.09 李奕勋 end
 
 	// 平面 X はレベル内の抓点に保存済みの値（この抓点自身を含む）を優先する。
 	// 無ければこの抓点のソースから決める（レベルの最初の抓点）
