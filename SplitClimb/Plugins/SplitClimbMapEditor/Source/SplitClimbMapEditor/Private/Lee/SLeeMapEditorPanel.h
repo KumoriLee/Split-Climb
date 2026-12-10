@@ -4,6 +4,10 @@
 #include "Types/SlateEnums.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/Input/SCheckBox.h"
+// 2026.12.05 李奕勋 start
+#include "Widgets/Input/SComboButton.h"
+#include "Widgets/Input/SNumericEntryBox.h"
+// 2026.12.05 李奕勋 end
 #include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Views/SListView.h"
 
@@ -11,6 +15,9 @@
 
 class FLeeMapEditorTool;
 class STextBlock;
+// 2026.12.05 李奕勋 start
+struct FAssetData;
+// 2026.12.05 李奕勋 end
 
 /** @brief 抓点リストの 1 行分のデータ。 */
 struct FLeeHoldListRow
@@ -97,6 +104,60 @@ private:
 	FReply HandleEditHoldClicked(FLeeHoldListRowPtr InRow);
 	void HandleRowReferenceToggled(ECheckBoxState NewState, FLeeHoldListRowPtr InRow);
 	TSharedRef<ITableRow> OnGenerateHoldRow(FLeeHoldListRowPtr InRow, const TSharedRef<STableViewBase>& OwnerTable);
+	// 2026.12.01 李奕勋 start
+	// 2026.12.05 李奕勋 start
+	// 「設基准」「清除基准」は廃止した。平面 X はレベル内の抓点に保存済みの値から自動で決まる。
+	// パネルが持つのは表示スイッチだけ。元のコードは消さない
+	///** @brief 路線抓握平面機能の ON/OFF を切り替える。 */
+	//void HandleRoutePlaneEnabledToggled(ECheckBoxState NewState);
+	//
+	///** @brief 基準を解除する（機能の ON/OFF は保持）。 */
+	//FReply HandleClearRoutePlaneBase();
+	//
+	///** @brief 抓点リスト行の「設基准」ボタン。その抓点を基準元に設定する。 */
+	//FReply HandleSetRoutePlaneBaseClicked(FLeeHoldListRowPtr InRow);
+
+	/** @brief 抓握平面（固定 X 平面）のグリッドとラインの表示 ON/OFF を切り替える（既定 ON・表示専用）。 */
+	void HandleGripPlaneVisibleToggled(ECheckBoxState NewState);
+	// 2026.12.05 李奕勋 end
+	// 2026.12.01 李奕勋 end
+
+	// 2026.12.05 李奕勋 start
+	/** @brief 抓握区块コンボのメニュー内容。展開するたびに GetGripBlocks で作り直す。 */
+	TSharedRef<SWidget> MakeGripBlockMenu();
+
+	/** @brief 区块メニューの項目選択。アクティブ区块を切り替える。 */
+	void HandleGripBlockSelected(FGuid InId);
+
+	/** @brief 「从选中抓点创建区块」ボタン。選択中の抓点から新しい区块を作る。 */
+	FReply HandleCreateGripBlockClicked();
+
+	/** @brief 「将选中抓点转入当前区块」ボタン。選択中の抓点を現在の区块へ移す。 */
+	FReply HandleMoveHoldsToBlockClicked();
+
+	/** @brief 世界 X（cm）の確定入力。コミット時のみツールへ渡す（スライダーは使わない）。 */
+	void HandleGripPlaneDepthCommitted(double InValue, ETextCommit::Type InCommitType);
+
+	/** @brief アクティブ区块の平面 X。確定していない区块のときは無効値を返す。 */
+	TOptional<double> GetGripPlaneDepthValue() const;
+
+	/** @brief 有効な明示区块（平面 X が確定済み）のときだけ入力を有効化する。 */
+	bool IsGripPlaneDepthEnabled() const;
+	// 2026.12.05 李奕勋 end
+
+	// 2026.12.05 李奕勋 start
+	/**
+	 * @brief 装飾モデルのアセット選択が変更されたときのハンドラ。
+	 * @param InAssetData 選択されたアセット情報
+	 */
+	void HandleDecorationAssetChanged(const FAssetData& InAssetData);
+
+	/**
+	 * @brief コンテンツブラウザで選択中の静的メッシュを装飾モデルとして取得する。
+	 * @return Slate イベント処理結果
+	 */
+	FReply HandlePickDecorationFromContentBrowser();
+	// 2026.12.05 李奕勋 end
 
 	/** @brief 共有ツール実体。 */
 	TSharedPtr<FLeeMapEditorTool> Tool;
@@ -108,6 +169,9 @@ private:
 	TSharedPtr<SCheckBox> ArmCheckBox;          //!< 工具有効チェック
 	TSharedPtr<SCheckBox> HoldKindCheckBox;     //!< 抓点配置チェック
 	TSharedPtr<SCheckBox> RockKindCheckBox;     //!< 岩体配置チェック
+	// 2026.12.05 李奕勋 start
+	TSharedPtr<SCheckBox> DecorationKindCheckBox; //!< 装飾モデル配置チェック
+	// 2026.12.05 李奕勋 end
 	TSharedPtr<SCheckBox> StrongTypeCheckBox;   //!< 強チェック
 	TSharedPtr<SCheckBox> WeakTypeCheckBox;     //!< 弱チェック
 	TSharedPtr<SSpinBox<double>> OffsetUSpin;   //!< 横方向オフセット
@@ -123,8 +187,29 @@ private:
 	TSharedPtr<STextBlock> MeasureText;         //!< 測量結果表示
 	TSharedPtr<STextBlock> CheckText;           //!< 検査結果表示
 	TSharedPtr<STextBlock> RockComboText;       //!< 原生配置の選択表示
+	// 2026.12.05 李奕勋 start
+	TSharedPtr<STextBlock> DecorationStatusText; //!< 装飾モデル選択時の状態表示
+	// 2026.12.05 李奕勋 end
 	TSharedPtr<STextBlock> RefModeComboText;    //!< 参照モードの選択表示
 	TSharedPtr<STextBlock> CheckModeComboText;  //!< 検査モードの選択表示
+	// 2026.12.01 李奕勋 start
+	// 2026.12.05 李奕勋 start
+	// 名称は従来のまま。路線抓握平面の「启用／基準」から、抓握平面（固定 X 平面）の「表示／平面 X」へ意味を変えた。
+	// 元のコードは消さない
+	//TSharedPtr<SCheckBox> RoutePlaneCheckBox;   //!< 路線抓握平面の有効チェック
+	//TSharedPtr<STextBlock> RoutePlaneText;      //!< 路線抓握平面の状態表示（基準元・基準 X）
+	TSharedPtr<SCheckBox> RoutePlaneCheckBox;   //!< 抓握平面プレビューの表示チェック（既定 ON・表示専用）
+	TSharedPtr<STextBlock> RoutePlaneText;      //!< 抓握平面の状態表示（平面 X とその由来）
+	// 2026.12.05 李奕勋 end
+	// 2026.12.01 李奕勋 end
+
+	// 2026.12.05 李奕勋 start
+	TSharedPtr<SComboButton> GripBlockCombo;                  //!< 抓握区块の選択コンボボタン
+	TSharedPtr<STextBlock> GripBlockComboText;                //!< コンボボタンの表示名（アクティブ区块名）
+	TSharedPtr<SNumericEntryBox<double>> GripPlaneDepthEntry; //!< 抓握平面の世界 X（cm）入力
+	TSharedPtr<STextBlock> GripBlockFeedbackText;             //!< 区块操作の結果フィードバック表示
+	// 2026.12.05 李奕勋 end
+
 	TSharedPtr<SListView<FLeeHoldListRowPtr>> HoldListView; //!< 抓点リスト
 	TArray<FLeeHoldListRowPtr> HoldRows;        //!< 抓点リストの行データ
 	TArray<FLeeRockEntryPtr> RockOptions;       //!< 原生配置オプション

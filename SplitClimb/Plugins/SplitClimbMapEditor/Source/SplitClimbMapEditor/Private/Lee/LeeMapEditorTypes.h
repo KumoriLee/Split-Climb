@@ -29,6 +29,13 @@ namespace LeeMapEditor
 		Rock,      //!< 貼り付け先の岩体コンポーネントを明示指定
 		Hold,      //!< 編集対象の既存抓点を選択
 		Reference  //!< 測量の指定参照抓点を選択
+		// 2026.12.01 李奕勋 start
+		// 2026.12.05 李奕勋 start
+		// 路線抓握平面の「基準設定」は廃止した（平面 X はレベル内の抓点に保存済みの値から自動で決まる）。
+		// 基準元抓点を選ぶ拾取モードは使わない。元のコードは消さない
+		//, RouteBase //!< 路線抓握平面の基準元となる既存抓点を選択
+		// 2026.12.05 李奕勋 end
+		// 2026.12.01 李奕勋 end
 	};
 
 	/** @brief 検査ボックスのクエリモード。 */
@@ -46,12 +53,20 @@ namespace LeeMapEditor
 		Specified  //!< ユーザー指定の参照抓点
 	};
 
-	/** @brief 配置対象の種別（抓点 / 岩体ネイティブ配置）。 */
+	// 2026.12.05 李奕勋 start
+	/** @brief 配置対象の種別（抓点 / 岩体ネイティブ配置 / 装飾用モデル）。 */
+	//enum class ELeePlacementKind : uint8
+	//{
+	//	Hold, //!< 抓点（BP_ClimbHold）
+	//	Rock  //!< 岩体（LP_RocksandCliffs のメッシュ）
+	//};
 	enum class ELeePlacementKind : uint8
 	{
-		Hold, //!< 抓点（BP_ClimbHold）
-		Rock  //!< 岩体（LP_RocksandCliffs のメッシュ）
+		Hold,       //!< 抓点（BP_ClimbHold）
+		Rock,       //!< 岩体（LP_RocksandCliffs のメッシュ）
+		Decoration  //!< 装飾用モデル（衝突なし・抓点配置不可）
 	};
+	// 2026.12.05 李奕勋 end
 
 	/** @brief エディタモード ID。 */
 	static const FEditorModeID ModeID = FName(TEXT("EM_LeeSplitClimbMapEditor"));
@@ -68,6 +83,11 @@ namespace LeeMapEditor
 
 	/** @brief 弱抓点のタグ名。 */
 	static const FName HoldWeakTag = FName(TEXT("GripWeak"));
+
+	// 2026.12.05 李奕勋 start
+	/** @brief 装飾用モデル（衝突なし・抓点配置不可）を識別するタグ名（アクタ・コンポーネント共通）。 */
+	static const FName DecorationTag = FName(TEXT("SplitClimbDecoration"));
+	// 2026.12.05 李奕勋 end
 
 	/** @brief 強抓点の既定全寸法（幅 X × 厚さ Y × 高さ Z、cm）。 */
 	static const FVector StrongPresetSize(44.0, 26.0, 56.0);
@@ -89,6 +109,55 @@ namespace LeeMapEditor
 
 	/** @brief 外側逆引きプローブを盒体から離して開始する距離（cm）。 */
 	static const double ReverseProbeClearance = 100.0;
+
+	// 2026.12.01 李奕勋 start
+	/** @brief 抓握平面インジケータ（平面グリッド）の最小半辺長（cm）。 */
+	static const double RoutePlaneIndicatorHalfSize = 100.0;
+
+	// 2026.12.05 李奕勋 start
+	// 路線抓握平面モード（盒体の外正面を基準 X へ揃える）は廃止した。
+	// 抓点盒体は従来どおり岩面選区に追従し、掴める面（烘焙済み生成面）だけを固定 X 平面へ投影する。
+	// プレビュー・適用・描画・状態表示で共有していた共通計算結果は使わない。元のコードは消さない
+	///** @brief 路線抓握平面モードの共通計算結果。 */
+	//struct FLeeRoutePlaneBasis
+	//{
+	//	FVector Center = FVector::ZeroVector;      //!< 盒体中心（ワールド）
+	//	FVector TargetPoint = FVector::ZeroVector; //!< 目標点（岩面選点＋接線オフセット。横 Y・高さ Z を保持）
+	//	FVector FaceCenter = FVector::ZeroVector;  //!< 外正面（局所 +Y 面）中心（ワールド）
+	//	FVector AxisN = FVector::XAxisVector;      //!< 平面法線＝盒体局所 +Y（常に世界 -X）
+	//	FVector AxisU2 = FVector::YAxisVector;     //!< 面内横軸（回転角適用後）
+	//	FVector AxisV2 = FVector::ZAxisVector;     //!< 面内縦軸（回転角適用後）
+	//	bool bValid = false;                       //!< 有効フラグ
+	//};
+
+	/**
+	 * @brief 抓握平面の移行／再烘焙における抓点 1 件分の結果（パネル表示・ログ用）。
+	 */
+	struct FLeeGripPlaneMigrateItem
+	{
+		TWeakObjectPtr<AActor> Hold; //!< 対象抓点（失効時は nullptr）
+		FString Label;               //!< アクタラベル
+		FString Message;             //!< 結果の説明文
+		bool bChanged = false;       //!< レベルへ変更を加えたか
+		bool bOk = false;            //!< 処理成立（空結果の確定を含む）
+	};
+
+	/**
+	 * @brief 抓握平面の移行／再烘焙のレベル単位の集計。
+	 *        変更の有無は呼び出し側がトランザクションと保存判断に使う。
+	 */
+	struct FLeeGripPlaneMigrateResult
+	{
+		bool bPlaneXResolved = false;  //!< レベルの平面 X が確定したか
+		double PlaneX = 0.0;           //!< 確定した平面の世界 X（cm）
+		FString PlaneSource;           //!< 平面 X の由来説明
+		int32 ChangedCount = 0;        //!< 変更を加えた抓点数
+		int32 FailedCount = 0;         //!< 失敗（拒否）した抓点数
+		int32 SkippedCount = 0;        //!< 変更不要と判断した抓点数
+		TArray<FLeeGripPlaneMigrateItem> Items; //!< 逐点の結果
+	};
+	// 2026.12.05 李奕勋 end
+	// 2026.12.01 李奕勋 end
 
 	/**
 	 * @brief 岩面の錨（アンカー）情報。ヒットコンポーネント上の点・法線と接線座標系を持つ。

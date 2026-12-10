@@ -154,6 +154,15 @@ namespace
 						.IsEnabled_Lambda([this] { return CanUseSelection(); })
 						.OnClicked(this, &SLeeRockLibrary::UseMesh)
 					]
+					// 2026.12.05 李奕勋 start
+					+ SWrapBox::Slot()
+					[
+						SNew(SButton).Text(LOCTEXT("UseAsDecoration", "用于装饰摆放"))
+						.ToolTipText(LOCTEXT("UseAsDecorationTip", "将所选静态网格设为无碰撞装饰模型（不可布置抓点）并切换到装饰模型模式"))
+						.IsEnabled_Lambda([this] { return CanUseSelection(); })
+						.OnClicked(this, &SLeeRockLibrary::UseMeshAsDecoration)
+					]
+					// 2026.12.05 李奕勋 end
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(10, 6, 10, 8)
 				[
@@ -385,6 +394,31 @@ namespace
 			}
 			return FReply::Handled();
 		}
+
+		// 2026.12.05 李奕勋 start
+		/**
+		 * @brief 選択中の静的メッシュを無衝突の装飾モデルに設定し、装飾配置モードへ切り替える。
+		 * @return Slate イベント処理結果
+		 */
+		FReply UseMeshAsDecoration()
+		{
+			const FRockRowPtr Row = Selected();
+			UStaticMesh* Mesh = Row ? Cast<UStaticMesh>(Row->Asset.GetAsset()) : nullptr;
+			if (Mesh && Tool.IsValid())
+			{
+				Tool->SetPlacementKind(LeeMapEditor::ELeePlacementKind::Decoration);
+				Tool->SetDecorationMesh(Mesh);
+				Status = FText::Format(
+					LOCTEXT("UsingAsDecoration", "已选用 {0} 作为装饰模型（无碰撞，不可布置抓点）。在抓点布置面板启用视口工具后即可摆放。"),
+					FText::FromString(Row->Name));
+			}
+			else
+			{
+				Status = LOCTEXT("UseDecorationFailed", "无法加载该静态网格");
+			}
+			return FReply::Handled();
+		}
+		// 2026.12.05 李奕勋 end
 
 		TSharedPtr<FLeeMapEditorTool> Tool;
 		TSharedPtr<FAssetThumbnailPool> ThumbnailPool;
