@@ -6,6 +6,9 @@
 // 2026.11.25 Lee start
 #include "Lee/SLeeRockLibrary.h"
 // 2026.11.25 Lee end
+// 2026.12.11 Lee start
+#include "Lee/LeeMeshKind.h"
+// 2026.12.11 Lee end
 // 2026.11.25 Lee start
 #include "Components/BoxComponent.h"
 #include "DrawDebugHelpers.h"
@@ -51,6 +54,23 @@ namespace
 	const FEditorModeID GripPlaneOverlayModeID(TEXT("EM_LeeSplitClimbGripPlaneOverlay"));
 
 	/** @brief 選択や配置の操作を受け取らず、編集ビューポートに抓握平面だけを描く。 */
+	// 2026.12.10 Lee start
+	// 活動中の明示抓握区块に対して、4 辺中点＋4 角点ハンドルの直接ドラッグ伸縮と HUD 寸法表示を追加する。元のコードは消さない
+	//class FLeeGripPlaneOverlayMode final : public FEdMode
+	//{
+	//public:
+	//	bool IsCompatibleWith(FEditorModeID) const override { return true; }
+	//	bool UsesTransformWidget() const override { return false; }
+	//	bool UsesTransformWidget(UE::Widget::EWidgetMode) const override { return false; }
+	//
+	//	void Render(const FSceneView*, FViewport*, FPrimitiveDrawInterface* PDI) override
+	//	{
+	//		if (PDI && !PDI->IsHitTesting())
+	//		{
+	//			GetLeeSplitClimbMapEditorTool()->RenderRoutePlanePreview(PDI);
+	//		}
+	//	}
+	//};
 	class FLeeGripPlaneOverlayMode final : public FEdMode
 	{
 	public:
@@ -58,33 +78,96 @@ namespace
 		bool UsesTransformWidget() const override { return false; }
 		bool UsesTransformWidget(UE::Widget::EWidgetMode) const override { return false; }
 
+		bool DisallowMouseDeltaTracking() const override
+		{
+			return GetLeeSplitClimbMapEditorTool()->IsDraggingGripBlockViewport();
+		}
+
+		bool HandleClick(FEditorViewportClient* InViewportClient, HHitProxy* InHitProxy, const FViewportClick& InClick) override
+		{
+			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
+			if (Tool->ShouldSuppressGripBlockClick())
+			{
+				Tool->ClearSuppressGripBlockClick();
+				return true;
+			}
+			return FEdMode::HandleClick(InViewportClient, InHitProxy, InClick);
+		}
+
+		bool InputKey(FEditorViewportClient* InViewportClient, FViewport* InViewport, FKey InKey, EInputEvent InEvent) override
+		{
+			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
+			// 配置モード有効時は FLeeMapEditorMode 側で処理し、二重処理を避ける
+			if (!Tool->IsModeActive() && Tool->TryHandleGripBlockViewportInputKey(InViewportClient, InViewport, InKey, InEvent))
+			{
+				return true;
+			}
+			return FEdMode::InputKey(InViewportClient, InViewport, InKey, InEvent);
+		}
+
+		bool MouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY) override
+		{
+			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
+			if (!Tool->IsModeActive() && Tool->HandleGripBlockViewportMouseMove(InViewportClient, InViewport, InMouseX, InMouseY))
+			{
+				return true;
+			}
+			return FEdMode::MouseMove(InViewportClient, InViewport, InMouseX, InMouseY);
+		}
+
+		bool CapturedMouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY) override
+		{
+			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
+			if (!Tool->IsModeActive() && Tool->HandleGripBlockViewportMouseMove(InViewportClient, InViewport, InMouseX, InMouseY))
+			{
+				return true;
+			}
+			return FEdMode::CapturedMouseMove(InViewportClient, InViewport, InMouseX, InMouseY);
+		}
+
 		void Render(const FSceneView*, FViewport*, FPrimitiveDrawInterface* PDI) override
 		{
-			if (PDI && !PDI->IsHitTesting())
+			if (!PDI)
 			{
-				GetLeeSplitClimbMapEditorTool()->RenderRoutePlanePreview(PDI);
+				return;
 			}
+			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
+			if (!PDI->IsHitTesting())
+			{
+				Tool->RenderRoutePlanePreview(PDI);
+			}
+			Tool->RenderGripBlockHandles(PDI);
+		}
+
+		void DrawHUD(FEditorViewportClient* InViewportClient, FViewport* InViewport, const FSceneView* InView, FCanvas* Canvas) override
+		{
+			FEdMode::DrawHUD(InViewportClient, InViewport, InView, Canvas);
+			GetLeeSplitClimbMapEditorTool()->DrawGripPlaneHUD(InViewportClient, InViewport, InView, Canvas);
 		}
 	};
+	// 2026.12.10 Lee end
 	// 2026.12.05 李奕勋 end
 
 	/** @brief 原生配置カテゴリのハンドル名。 */
 	const FName NativePlacementCategoryName(TEXT("LeeSplitClimbRocks"));
 
-	/** @brief 登録する実在メッシュ（ディスク上のアセット名に対応）。 */
-	struct FLeeNativeRockEntry
-	{
-		const TCHAR* AssetPath;
-		const TCHAR* DisplayName;
-		int32 SortOrder;
-	};
-
-	const FLeeNativeRockEntry NativeRockEntries[] = {
-		{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_cliff_11.sm_cliff_11"), TEXT("崖壁 · sm_cliff_11"), 10 },
-		{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_rock_flat_01.sm_rock_flat_01"), TEXT("平台 · sm_rock_flat_01"), 20 },
-		{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_rock_small_02.sm_rock_small_02"), TEXT("小岩 · sm_rock_small_02"), 30 },
-		{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_rock_slab.sm_rock_slab"), TEXT("岩板 · sm_rock_slab"), 40 },
-	};
+	// 2026.12.10 Lee start
+	// 既定の 4 岩体リストは FLeeMapEditorTool::GetRockEntries() の単一ソースへ統一する。元のコードは消さない
+	///** @brief 登録する実在メッシュ（ディスク上のアセット名に対応）。 */
+	//struct FLeeNativeRockEntry
+	//{
+	//	const TCHAR* AssetPath;
+	//	const TCHAR* DisplayName;
+	//	int32 SortOrder;
+	//};
+	//
+	//const FLeeNativeRockEntry NativeRockEntries[] = {
+	//	{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_cliff_11.sm_cliff_11"), TEXT("崖壁 · sm_cliff_11"), 10 },
+	//	{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_rock_flat_01.sm_rock_flat_01"), TEXT("平台 · sm_rock_flat_01"), 20 },
+	//	{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_rock_small_02.sm_rock_small_02"), TEXT("小岩 · sm_rock_small_02"), 30 },
+	//	{ TEXT("/Game/LP_RocksandCliffs/Meshes/sm_rock_slab.sm_rock_slab"), TEXT("岩板 · sm_rock_slab"), 40 },
+	//};
+	// 2026.12.10 Lee end
 
 	// 2026.11.25 Lee start
 	// 2026.12.02 Lee start
@@ -184,6 +267,17 @@ void FLeeSplitClimbMapEditorModule::StartupModule()
 		this, &FLeeSplitClimbMapEditorModule::HandleWorldPostActorTick);
 	// 2026.11.25 Lee end
 
+	// 2026.12.11 Lee start
+	// ビューポートへの最終ドロップ完了時のみ自動分類タグと既定 Pawn 衝突を付与する
+	NewActorsDroppedHandle = FEditorDelegates::OnNewActorsDropped.AddLambda(
+		[](const TArray<UObject*>&, const TArray<AActor*>& Actors)
+		{
+			LeeMeshKind::ClassifyDroppedActors(Actors);
+		});
+	MeshKindMappingChangedHandle = LeeMeshKind::OnMappingChanged().AddRaw(
+		this, &FLeeSplitClimbMapEditorModule::RefreshNativePlacement);
+	// 2026.12.11 Lee end
+
 	// メニュー拡張と原生配置の登録は ToolMenus の起動後（エディタ起動完了後）に行う
 	ToolMenusStartupHandle = UToolMenus::RegisterStartupCallback(
 		FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FLeeSplitClimbMapEditorModule::RegisterMenus)); 
@@ -234,6 +328,12 @@ void FLeeSplitClimbMapEditorModule::ShutdownModule()
 	// StartupModule で登録したポストアクタ tick 通知を対称に解除する
 	FWorldDelegates::OnWorldPostActorTick.Remove(WorldPostActorTickHandle);
 	// 2026.11.25 Lee end
+	// 2026.12.11 Lee start
+	LeeMeshKind::OnMappingChanged().Remove(MeshKindMappingChangedHandle);
+	MeshKindMappingChangedHandle.Reset();
+	FEditorDelegates::OnNewActorsDropped.Remove(NewActorsDroppedHandle);
+	NewActorsDroppedHandle.Reset();
+	// 2026.12.11 Lee end
 	UnregisterNativePlacement();
 
 	if (UToolMenus::TryGet())
@@ -307,10 +407,17 @@ void FLeeSplitClimbMapEditorModule::RegisterMenus()
 
 void FLeeSplitClimbMapEditorModule::RegisterNativePlacement()
 {
-	if (PlacementCategoryHandle != NAME_None)
+	// 2026.12.11 Lee start
+	// 単一の「SplitClimb 岩石」カテゴリから「平台・岩壁・抓点・装飾」の 4 分類カテゴリへ拡張する。元のコードは消さない
+	//if (PlacementCategoryHandle != NAME_None)
+	//{
+	//	return;
+	//}
+	if (!PlacementCategoryHandles.IsEmpty())
 	{
 		return;
 	}
+	// 2026.12.11 Lee end
 
 	// GEditor とアクタファクトリの準備を、PlacementMode モジュール取得および
 	// カテゴリ生成よりも必ず先に確認する（起動早期の null 参照クラッシュ防止）。
@@ -335,42 +442,110 @@ void FLeeSplitClimbMapEditorModule::RegisterNativePlacement()
 	IPlacementModeModule& PlacementMode = IPlacementModeModule::Get();
 
 
-	// カテゴリ登録（アセット欠損時でもカテゴリ自体は表示される）
-	FPlacementCategoryInfo CategoryInfo(
-		NSLOCTEXT("SplitClimbMapEditor", "PlacementCategory", "SplitClimb 岩石"),
-		NativePlacementCategoryName,
-		TEXT("SplitClimbRocks"),
-		/*SortOrder*/ 90,
-		/*bSortable*/ true);
-	if (!PlacementMode.RegisterPlacementCategory(CategoryInfo))
-	{
-		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("RegisterPlacementCategory failed: %s"), *NativePlacementCategoryName.ToString());
-		return;
-	}
-	PlacementCategoryHandle = NativePlacementCategoryName;
+	// 2026.12.11 Lee start
+	// 共有マッピング（DefaultSplitClimbMapEditor.ini）から 4 分類それぞれのカテゴリとメッシュ項目を登録する。元のコードは消さない
+	//// カテゴリ登録（アセット欠損時でもカテゴリ自体は表示される）
+	//FPlacementCategoryInfo CategoryInfo(
+	//	NSLOCTEXT("SplitClimbMapEditor", "PlacementCategory", "SplitClimb 岩石"),
+	//	NativePlacementCategoryName,
+	//	TEXT("SplitClimbRocks"),
+	//	/*SortOrder*/ 90,
+	//	/*bSortable*/ true);
+	//if (!PlacementMode.RegisterPlacementCategory(CategoryInfo))
+	//{
+	//	UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("RegisterPlacementCategory failed: %s"), *NativePlacementCategoryName.ToString());
+	//	return;
+	//}
+	//PlacementCategoryHandle = NativePlacementCategoryName;
+	//
+	//// 2026.12.10 Lee start
+	//const TArray<FLeeRockAssetEntry>& RockEntries = FLeeMapEditorTool::GetRockEntries();
+	//for (int32 EntryIndex = 0; EntryIndex < RockEntries.Num(); ++EntryIndex)
+	//{
+	//	const FLeeRockAssetEntry& Entry = RockEntries[EntryIndex];
+	//	UStaticMesh* LoadedMesh = LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath);
+	//	if (!LoadedMesh)
+	//	{
+	//		UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("Rock asset missing, skip: %s"), *Entry.AssetPath);
+	//		continue;
+	//	}
+	//	const auto MeshFactory = PlacementSubsystem->FindAssetFactoryFromAssetData(FAssetData(LoadedMesh));
+	//	if (!MeshFactory)
+	//	{
+	//		continue;
+	//	}
+	//	TSharedRef<FPlaceableItem> Item = MakeShared<FPlaceableItem>(
+	//		MeshFactory,
+	//		FAssetData(LoadedMesh),
+	//		TOptional<int32>((EntryIndex + 1) * 10));
+	//	TOptional<FPlacementModeID> ItemID = PlacementMode.RegisterPlaceableItem(NativePlacementCategoryName, Item);
+	//	if (ItemID.IsSet())
+	//	{
+	//		PlacementItemIDs.Add(ItemID.GetValue());
+	//	}
+	//}
+	//// 2026.12.10 Lee end
 
-	for (const FLeeNativeRockEntry& Entry : NativeRockEntries)
+	struct FKindCategorySpec
 	{
-		UStaticMesh* LoadedMesh = LoadObject<UStaticMesh>(nullptr, Entry.AssetPath);
-		if (!LoadedMesh)
+		LeeMeshKind::EKind Kind;
+		FName Handle;
+		FText DisplayName;
+		FString Tag;
+		int32 SortOrder;
+	};
+
+	const FKindCategorySpec Specs[] = {
+		{ LeeMeshKind::EKind::Platform,   FName(TEXT("LeeSplitClimbPlatforms")),   NSLOCTEXT("SplitClimbMapEditor", "PlacementCatPlatform",   "SplitClimb 平台"), TEXT("SplitClimbPlatforms"),   90 },
+		{ LeeMeshKind::EKind::Wall,       FName(TEXT("LeeSplitClimbWalls")),       NSLOCTEXT("SplitClimbMapEditor", "PlacementCatWall",       "SplitClimb 岩壁"), TEXT("SplitClimbWalls"),       91 },
+		{ LeeMeshKind::EKind::Hold,       FName(TEXT("LeeSplitClimbHolds")),       NSLOCTEXT("SplitClimbMapEditor", "PlacementCatHold",       "SplitClimb 抓点"), TEXT("SplitClimbHolds"),       92 },
+		{ LeeMeshKind::EKind::Decoration, FName(TEXT("LeeSplitClimbDecorations")), NSLOCTEXT("SplitClimbMapEditor", "PlacementCatDecoration", "SplitClimb 装饰"), TEXT("SplitClimbDecorations"), 93 },
+	};
+
+	for (const FKindCategorySpec& Spec : Specs)
+	{
+		FPlacementCategoryInfo CategoryInfo(
+			Spec.DisplayName,
+			Spec.Handle,
+			Spec.Tag,
+			Spec.SortOrder,
+			/*bSortable*/ true);
+		if (!PlacementMode.RegisterPlacementCategory(CategoryInfo))
 		{
-			UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("Rock asset missing, skip: %s"), Entry.AssetPath);
+			UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("RegisterPlacementCategory failed: %s"), *Spec.Handle.ToString());
 			continue;
 		}
-		// 2026.11.19 Lee start
-		const auto MeshFactory = PlacementSubsystem->FindAssetFactoryFromAssetData(FAssetData(LoadedMesh));
-		if (!MeshFactory) { continue; }
-		// 2026.11.19 Lee end
-		TSharedRef<FPlaceableItem> Item = MakeShared<FPlaceableItem>(
-			MeshFactory,
-			FAssetData(LoadedMesh),
-			TOptional<int32>(Entry.SortOrder));
-		TOptional<FPlacementModeID> ItemID = PlacementMode.RegisterPlaceableItem(NativePlacementCategoryName, Item);
-		if (ItemID.IsSet())
+		PlacementCategoryHandles.Add(Spec.Handle);
+
+		const TArray<FSoftObjectPath> MeshPaths = LeeMeshKind::GetMeshesOfKind(Spec.Kind);
+		for (int32 EntryIndex = 0; EntryIndex < MeshPaths.Num(); ++EntryIndex)
 		{
-			PlacementItemIDs.Add(ItemID.GetValue());
+			const FString AssetPath = MeshPaths[EntryIndex].ToString();
+			UStaticMesh* LoadedMesh = LoadObject<UStaticMesh>(nullptr, *AssetPath);
+			if (!LoadedMesh)
+			{
+				UE_LOG(LogLeeSplitClimbMapEditor, Warning, TEXT("Rock asset missing, skip: %s"), *AssetPath);
+				continue;
+			}
+			const auto MeshFactory = PlacementSubsystem->FindAssetFactoryFromAssetData(FAssetData(LoadedMesh));
+			if (!MeshFactory)
+			{
+				continue;
+			}
+			TSharedRef<FPlaceableItem> Item = MakeShared<FPlaceableItem>(
+				MeshFactory,
+				FAssetData(LoadedMesh),
+				TOptional<int32>((EntryIndex + 1) * 10));
+			TOptional<FPlacementModeID> ItemID = PlacementMode.RegisterPlaceableItem(Spec.Handle, Item);
+			if (ItemID.IsSet())
+			{
+				PlacementItemIDs.Add(ItemID.GetValue());
+			}
 		}
+
+		PlacementMode.RegenerateItemsForCategory(Spec.Handle);
 	}
+	// 2026.12.11 Lee end
 	// 2026.11.19 Lee start
 	UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("Registered %d rock placement items"), PlacementItemIDs.Num());
 	// 2026.11.19 Lee end
@@ -378,7 +553,13 @@ void FLeeSplitClimbMapEditorModule::RegisterNativePlacement()
 
 void FLeeSplitClimbMapEditorModule::UnregisterNativePlacement()
 {
-	if (PlacementCategoryHandle == NAME_None)
+	// 2026.12.11 Lee start
+	// 4 分類カテゴリ配列に対応する登録解除へ拡張する。元のコードは消さない
+	//if (PlacementCategoryHandle == NAME_None)
+	//{
+	//	return;
+	//}
+	if (PlacementCategoryHandles.IsEmpty() && PlacementCategoryHandle == NAME_None)
 	{
 		return;
 	}
@@ -387,6 +568,7 @@ void FLeeSplitClimbMapEditorModule::UnregisterNativePlacement()
 	if (!IPlacementModeModule::IsAvailable())
 	{
 		PlacementItemIDs.Reset();
+		PlacementCategoryHandles.Reset();
 		PlacementCategoryHandle = NAME_None;
 		return;
 	}
@@ -397,9 +579,25 @@ void FLeeSplitClimbMapEditorModule::UnregisterNativePlacement()
 		PlacementMode.UnregisterPlaceableItem(PlacementItemIDs[Index]);
 	}
 	PlacementItemIDs.Reset();
-	PlacementMode.UnregisterPlacementCategory(PlacementCategoryHandle);
+	//PlacementMode.UnregisterPlacementCategory(PlacementCategoryHandle);
+	for (int32 CatIdx = PlacementCategoryHandles.Num() - 1; CatIdx >= 0; --CatIdx)
+	{
+		PlacementMode.UnregisterPlacementCategory(PlacementCategoryHandles[CatIdx]);
+	}
+	PlacementCategoryHandles.Reset();
 	PlacementCategoryHandle = NAME_None;
 }
+
+void FLeeSplitClimbMapEditorModule::RefreshNativePlacement()
+{
+	if (!GEditor || IsEngineExitRequested())
+	{
+		return;
+	}
+	UnregisterNativePlacement();
+	RegisterNativePlacement();
+}
+// 2026.12.11 Lee end
 
 // 2026.11.25 Lee start
 /** @brief PIE ワールドのポストアクタ tick 通知を受け、抓点デバッグ補助輪の描画を行う。

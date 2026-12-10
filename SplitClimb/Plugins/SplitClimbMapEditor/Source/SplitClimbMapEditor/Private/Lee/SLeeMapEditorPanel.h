@@ -12,6 +12,9 @@
 #include "Widgets/Views/SListView.h"
 
 #include "Lee/LeeMapEditorTypes.h"
+// 2026.12.11 Lee start
+#include "Lee/LeeMeshKind.h"
+// 2026.12.11 Lee end
 
 class FLeeMapEditorTool;
 class STextBlock;
@@ -25,18 +28,27 @@ struct FLeeHoldListRow
 	TWeakObjectPtr<AActor> Actor; //!< 対応する抓点アクタ
 	FString Label;                //!< アクタラベル
 	FString Tags;                 //!< 強弱タグ
-	FString Position;             //!< 位置（XYZ）
+	// 2026.12.10 Lee start
+	// 座標表示の代わりに所属区块名を表示する（元の Position メンバーは残す）
+	FString Position;             //!< 位置（XYZ・旧表示用）
+	FString BlockName;            //!< 所属する抓握区块の表示名
+	// 2026.12.10 Lee end
 };
 typedef TSharedPtr<FLeeHoldListRow> FLeeHoldListRowPtr;
 
-/** @brief 原生配置コンボボックス用のラップ。 */
-typedef TSharedPtr<FLeeRockAssetEntry> FLeeRockEntryPtr;
+// 2026.12.10 Lee start
+// 主パネルの岩体ドロップダウンおよび検査モード切替の廃止に伴い未使用。元のコードは消さない
+///** @brief 原生配置コンボボックス用のラップ。 */
+//typedef TSharedPtr<FLeeRockAssetEntry> FLeeRockEntryPtr;
+// 2026.12.10 Lee end
 
 /** @brief 参照モードコンボボックス用のラップ。 */
 typedef TSharedPtr<LeeMapEditor::ELeeRefMode> FLeeRefModePtr;
 
-/** @brief 検査モードコンボボックス用のラップ。 */
-typedef TSharedPtr<LeeMapEditor::ELeeCheckMode> FLeeCheckModePtr;
+// 2026.12.10 Lee start
+///** @brief 検査モードコンボボックス用のラップ。 */
+//typedef TSharedPtr<LeeMapEditor::ELeeCheckMode> FLeeCheckModePtr;
+// 2026.12.10 Lee end
 
 /**
  * @brief SplitClimb マップエディタの中国語パネル（ドッキング可能なタブ）。
@@ -84,22 +96,33 @@ private:
 	void HandleSizeXChanged(double InValue);
 	void HandleSizeYChanged(double InValue);
 	void HandleSizeZChanged(double InValue);
-	void HandleStepChanged(double InValue);
+	// 2026.12.10 Lee start
+	// 步进行および重複拾取・旧検査モード・旧岩体ドロップダウン用ハンドラは廃止。元のコードは消さない
+	//void HandleStepChanged(double InValue);
+	// 2026.12.10 Lee end
 	FReply HandleApply();
 	FReply HandleCancel();
 	FReply HandlePickRock();
 	FReply HandlePickHold();
-	FReply HandlePickReference();
+	// 2026.12.10 Lee start
+	//FReply HandlePickReference();
+	// 2026.12.10 Lee end
 	FReply HandleClearAttach();
 	FReply HandleClearRefs();
 	FReply HandleRunCheck();
-	FReply HandleRunReverseProbe();
-	void HandleRockSelected(FLeeRockEntryPtr InEntry, ESelectInfo::Type InSelectInfo);
+	// 2026.12.10 Lee start
+	//FReply HandleRunReverseProbe();
+	//void HandleRockSelected(FLeeRockEntryPtr InEntry, ESelectInfo::Type InSelectInfo);
+	// 2026.12.10 Lee end
 	void HandleRefModeSelected(FLeeRefModePtr InMode, ESelectInfo::Type InSelectInfo);
-	void HandleCheckModeSelected(FLeeCheckModePtr InMode, ESelectInfo::Type InSelectInfo);
-	TSharedRef<SWidget> MakeRockOptionWidget(FLeeRockEntryPtr InEntry);
+	// 2026.12.10 Lee start
+	//void HandleCheckModeSelected(FLeeCheckModePtr InMode, ESelectInfo::Type InSelectInfo);
+	//TSharedRef<SWidget> MakeRockOptionWidget(FLeeRockEntryPtr InEntry);
+	// 2026.12.10 Lee end
 	TSharedRef<SWidget> MakeRefModeOptionWidget(FLeeRefModePtr InMode);
-	TSharedRef<SWidget> MakeCheckModeOptionWidget(FLeeCheckModePtr InMode);
+	// 2026.12.10 Lee start
+	//TSharedRef<SWidget> MakeCheckModeOptionWidget(FLeeCheckModePtr InMode);
+	// 2026.12.10 Lee end
 	FReply HandleLocateHoldClicked(FLeeHoldListRowPtr InRow);
 	FReply HandleEditHoldClicked(FLeeHoldListRowPtr InRow);
 	void HandleRowReferenceToggled(ECheckBoxState NewState, FLeeHoldListRowPtr InRow);
@@ -145,6 +168,56 @@ private:
 	bool IsGripPlaneDepthEnabled() const;
 	// 2026.12.05 李奕勋 end
 
+	// 2026.12.10 Lee start
+	/** @brief 抓握区块の幅・高さスピンボックス用：スライダードラッグ開始。 */
+	void HandleGripBlockSizeSliderBegin();
+
+	/** @brief 抓握区块の深度（世界 X）スピンボックス用：スライダードラッグ開始。 */
+	void HandleGripPlaneDepthSliderBegin();
+
+	/** @brief 抓握区块の深度（世界 X）スピンボックス変更（スライダードラッグ中のみリアルタイムプレビュー）。 */
+	void HandleGripPlaneDepthChanged(double InValue);
+
+	/** @brief 抓握区块の深度（世界 X）スピンボックスのスライダー終了（単一トランザクションで適用）。 */
+	void HandleGripPlaneDepthSliderEnd(double InValue);
+
+	/** @brief パネル表示用の抓握区块の世界 X（cm・スピンボックス用）。 */
+	double GetGripPlaneDepthSpinValue() const;
+
+	/** @brief 抓握区块の幅スピンボックス変更（スライダードラッグ中のみリアルタイムプレビュー）。 */
+	void HandleGripBlockWidthChanged(double InValue);
+
+	/** @brief 抓握区块の高さスピンボックス変更（スライダードラッグ中のみリアルタイムプレビュー）。 */
+	void HandleGripBlockHeightChanged(double InValue);
+
+	/** @brief 抓握区块の幅スピンボックスのスライダー終了（単一トランザクションで適用）。 */
+	void HandleGripBlockWidthSliderEnd(double InValue);
+
+	/** @brief 抓握区块の高さスピンボックスのスライダー終了（単一トランザクションで適用）。 */
+	void HandleGripBlockHeightSliderEnd(double InValue);
+
+	/** @brief 抓握区块の幅スピンボックスのキーボード確定。 */
+	void HandleGripBlockWidthCommitted(double InValue, ETextCommit::Type InCommitType);
+
+	/** @brief 抓握区块の高さスピンボックスのキーボード確定。 */
+	void HandleGripBlockHeightCommitted(double InValue, ETextCommit::Type InCommitType);
+
+	/** @brief 抓握区块の自動範囲復帰ボタン。 */
+	FReply HandleResetGripBlockSizeClicked();
+
+	/** @brief パネル表示用の抓握区块の幅（cm）。 */
+	double GetGripBlockWidthValue() const;
+
+	/** @brief パネル表示用の抓握区块の高さ（cm）。 */
+	double GetGripBlockHeightValue() const;
+
+	/** @brief 抓点モード専用セクションの表示切替を返す。 */
+	EVisibility GetHoldOnlyVisibility() const;
+
+	/** @brief 装飾モデルモード専用セクションの表示切替を返す。 */
+	EVisibility GetDecorationOnlyVisibility() const;
+	// 2026.12.10 Lee end
+
 	// 2026.12.05 李奕勋 start
 	/**
 	 * @brief 装飾モデルのアセット選択が変更されたときのハンドラ。
@@ -159,6 +232,29 @@ private:
 	FReply HandlePickDecorationFromContentBrowser();
 	// 2026.12.05 李奕勋 end
 
+	// 2026.12.11 Lee start
+	/** @brief 選択アクタへ指定の 4 分類を一括／個別設定する。 */
+	FReply HandleSetSelectedMeshKind(LeeMeshKind::EKind InKind);
+
+	/** @brief 分類変更時に既定衝突も同時適用するかのチェック切り替え。 */
+	void HandleApplyDefaultCollisionOnKindToggled(ECheckBoxState NewState);
+
+	/** @brief 選択アクタの対プレイヤー衝突関係を一括／個別設定する。 */
+	FReply HandleApplySelectedPawnCollision(LeeMeshKind::EPawnCollision InMode);
+
+	/** @brief 選択アクタをそれぞれの分類既定のプレイヤー衝突へ戻す。 */
+	FReply HandleRestoreSelectedDefaultCollision();
+
+	/** @brief レベル内の指定分類（または未分類）静的メッシュを全選択する。 */
+	FReply HandleSelectAllMeshKind(LeeMeshKind::EKind InKind);
+
+	/** @brief レベル内の未分類静的メッシュへ分類タグのみを付与する（衝突は変更しない）。 */
+	FReply HandleTagUnclassifiedMeshes();
+
+	/** @brief エディタのアクタ選択変化通知を受けて分類・衝突集計表示を即時更新する。 */
+	void HandleEditorSelectionChanged(UObject* InSelectionObject);
+	// 2026.12.11 Lee end
+
 	/** @brief 共有ツール実体。 */
 	TSharedPtr<FLeeMapEditorTool> Tool;
 
@@ -168,7 +264,10 @@ private:
 	// 動的ウィジェット参照（UpdateDynamicText で更新する）
 	TSharedPtr<SCheckBox> ArmCheckBox;          //!< 工具有効チェック
 	TSharedPtr<SCheckBox> HoldKindCheckBox;     //!< 抓点配置チェック
-	TSharedPtr<SCheckBox> RockKindCheckBox;     //!< 岩体配置チェック
+	// 2026.12.10 Lee start
+	// 普通岩体モード・重複寸法テキスト・步进・旧検査コンボ・旧岩体コンボは廃止。元のコードは消さない
+	//TSharedPtr<SCheckBox> RockKindCheckBox;     //!< 岩体配置チェック
+	// 2026.12.10 Lee end
 	// 2026.12.05 李奕勋 start
 	TSharedPtr<SCheckBox> DecorationKindCheckBox; //!< 装飾モデル配置チェック
 	// 2026.12.05 李奕勋 end
@@ -181,17 +280,24 @@ private:
 	TSharedPtr<SSpinBox<double>> SizeXSpin;     //!< 幅
 	TSharedPtr<SSpinBox<double>> SizeYSpin;     //!< 厚さ
 	TSharedPtr<SSpinBox<double>> SizeZSpin;     //!< 高さ
-	TSharedPtr<SSpinBox<double>> StepSpin;      //!< 接線ステップ
-	TSharedPtr<STextBlock> SizeText;            //!< 現在寸法表示
-	TSharedPtr<STextBlock> ResultText;          //!< 適用・操作結果表示
+	// 2026.12.10 Lee start
+	//TSharedPtr<SSpinBox<double>> StepSpin;      //!< 接線ステップ
+	//TSharedPtr<STextBlock> SizeText;            //!< 現在寸法表示
+	TSharedPtr<STextBlock> ActionResultText;    //!< 直近の適用結果表示（状態欄とは分離）
+	// 2026.12.10 Lee end
+	TSharedPtr<STextBlock> ResultText;          //!< 状態表示
 	TSharedPtr<STextBlock> MeasureText;         //!< 測量結果表示
 	TSharedPtr<STextBlock> CheckText;           //!< 検査結果表示
-	TSharedPtr<STextBlock> RockComboText;       //!< 原生配置の選択表示
+	// 2026.12.10 Lee start
+	//TSharedPtr<STextBlock> RockComboText;       //!< 原生配置の選択表示
+	// 2026.12.10 Lee end
 	// 2026.12.05 李奕勋 start
 	TSharedPtr<STextBlock> DecorationStatusText; //!< 装飾モデル選択時の状態表示
 	// 2026.12.05 李奕勋 end
 	TSharedPtr<STextBlock> RefModeComboText;    //!< 参照モードの選択表示
-	TSharedPtr<STextBlock> CheckModeComboText;  //!< 検査モードの選択表示
+	// 2026.12.10 Lee start
+	//TSharedPtr<STextBlock> CheckModeComboText;  //!< 検査モードの選択表示
+	// 2026.12.10 Lee end
 	// 2026.12.01 李奕勋 start
 	// 2026.12.05 李奕勋 start
 	// 名称は従来のまま。路線抓握平面の「启用／基準」から、抓握平面（固定 X 平面）の「表示／平面 X」へ意味を変えた。
@@ -210,9 +316,41 @@ private:
 	TSharedPtr<STextBlock> GripBlockFeedbackText;             //!< 区块操作の結果フィードバック表示
 	// 2026.12.05 李奕勋 end
 
+	// 2026.12.10 Lee start
+	TSharedPtr<SSpinBox<double>> GripPlaneDepthSpin;          //!< 世界 X（cm）のリアルタイムドラッグ用スピンボックス
+	TSharedPtr<SSpinBox<double>> GripBlockWidthSpin;          //!< 区块幅 Y（cm）のリアルタイム伸縮スピンボックス
+	TSharedPtr<SSpinBox<double>> GripBlockHeightSpin;         //!< 区块高さ Z（cm）のリアルタイム伸縮スピンボックス
+	bool bDraggingBlockDepthSlider = false;                   //!< パネルの世界 X スライダーをドラッグ中か
+	double LastBlockDepthSliderCommitTime = 0.0;              //!< 世界 X スライダー終了直後の重複コミット抑止用タイムスタンプ
+	double DraggingBlockDepthX = 0.0;                         //!< 世界 X スライダードラッグ中の仮値
+	bool bDraggingBlockSizeSlider = false;                    //!< パネルの区块幅・高さスライダーをドラッグ中か
+	double LastBlockSizeSliderCommitTime = 0.0;               //!< スライダー終了直後の重複コミット抑止用タイムスタンプ
+	FVector2D DraggingBlockSize = FVector2D(200.0, 200.0);    //!< スライダードラッグ中の仮サイズ（幅 Y, 高さ Z）
+	TOptional<double> CachedGripBlockPlaneX;                  //!< キャッシュ済みの活動区块 X（毎フレーム走査の回避用）
+	TOptional<FVector2D> CachedGripBlockEffectiveSize;        //!< キャッシュ済みの活動区块表示サイズ（幅 Y, 高さ Z）
+	bool bCachedGripBlockHasManualSize = false;               //!< 活動区块が手動範囲を持つか
+	FString LastDisplayedGripBlockFeedback;                   //!< 同期済みのツール側区块フィードバック文
+	// 2026.12.10 Lee end
+
 	TSharedPtr<SListView<FLeeHoldListRowPtr>> HoldListView; //!< 抓点リスト
 	TArray<FLeeHoldListRowPtr> HoldRows;        //!< 抓点リストの行データ
-	TArray<FLeeRockEntryPtr> RockOptions;       //!< 原生配置オプション
+	// 2026.12.10 Lee start
+	//TArray<FLeeRockEntryPtr> RockOptions;       //!< 原生配置オプション
+	// 2026.12.10 Lee end
 	TArray<FLeeRefModePtr> RefModeOptions;      //!< 参照モードオプション
-	TArray<FLeeCheckModePtr> CheckModeOptions;  //!< 検査モードオプション
+	// 2026.12.10 Lee start
+	//TArray<FLeeCheckModePtr> CheckModeOptions;  //!< 検査モードオプション
+	// 2026.12.10 Lee end
+
+	// 2026.12.11 Lee start
+	FDelegateHandle EditorSelectionChangedHandle;        //!< USelection::SelectionChangedEvent 購読ハンドル
+	TSharedPtr<STextBlock> MeshKindSelectionText;        //!< 選択中の分類内訳テキスト
+	TSharedPtr<STextBlock> MeshKindCollisionText;        //!< 選択中のプレイヤー衝突内訳テキスト
+	TSharedPtr<SCheckBox> ApplyDefaultColOnKindCheckBox; //!< 分類設定時に既定衝突も適用するチェック
+	TSharedPtr<STextBlock> MeshKindWarningText;          //!< 非装飾で無衝突がある場合の注意表示
+	TSharedPtr<STextBlock> MeshKindFeedbackText;         //!< 分類・衝突操作の直近結果表示
+	bool bApplyDefaultCollisionOnSetKind = true;         //!< 「同时套用默认碰撞」チェック状態
+	int32 CachedManagedSelectionCount = 0;               //!< 現在選択中の管理対象静的メッシュ数
+	bool bCachedHasNonDecorNoCollision = false;          //!< 非装飾かつ無衝突の選択アクタが含まれるか
+	// 2026.12.11 Lee end
 };

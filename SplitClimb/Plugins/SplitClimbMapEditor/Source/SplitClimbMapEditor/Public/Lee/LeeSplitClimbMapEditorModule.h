@@ -48,6 +48,11 @@ private:
 	/** @brief 原生配置カテゴリとアイテムの登録を解除する。 */
 	void UnregisterNativePlacement();
 
+	// 2026.12.11 Lee start
+	/** @brief メッシュ分類マッピング更新時に Place Actors の 4 分類を再登録する。 */
+	void RefreshNativePlacement();
+	// 2026.12.11 Lee end
+
 	// 2026.11.25 Lee start
 	/** @brief PIE ワールドのポストアクタ tick で抓点デバッグ補助輪の描画を行う。 */
 	void HandleWorldPostActorTick(UWorld* World, ELevelTick TickType, float DeltaSeconds);
@@ -79,6 +84,17 @@ private:
 
 	/** @brief 原生配置カテゴリのハンドル名。 */
 	FName PlacementCategoryHandle;
+
+	// 2026.12.11 Lee start
+	/** @brief 4 分類（平台・岩壁・抓点・装飾）の原生配置カテゴリハンドル群。 */
+	TArray<FName> PlacementCategoryHandles;
+
+	/** @brief OnNewActorsDropped 通知の解除用ハンドル（ドロップ時の自動分類・既定衝突付与）。 */
+	FDelegateHandle NewActorsDroppedHandle;
+
+	/** @brief メッシュ分類マッピング変更通知の解除用ハンドル。 */
+	FDelegateHandle MeshKindMappingChangedHandle;
+	// 2026.12.11 Lee end
 };
 
 /** @brief モジュールの共有ツール実体を取得する（モード生成時に使用）。 */

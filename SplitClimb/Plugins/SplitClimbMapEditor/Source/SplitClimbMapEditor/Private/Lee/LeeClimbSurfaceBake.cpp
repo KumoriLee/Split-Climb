@@ -1514,7 +1514,11 @@ bool LeeClimbSurfaceBake::BuildLevelPlan(UWorld* World, const bool bForceRebakeA
 	double StoredPlaneX = 0.0;
 	FString StoredSource;
 	int32 StoredHoldCount = 0;
-	const bool bStoredResolved = ResolveLevelPlaneX(World, StoredPlaneX, StoredSource, StoredHoldCount);
+	// 2026.12.10 Lee start
+	// ResolveLevelPlaneX の冗長ラッパーを通さず、取得済みの Level で直接投票する。元のコードは消さない
+	//const bool bStoredResolved = ResolveLevelPlaneX(World, StoredPlaneX, StoredSource, StoredHoldCount);
+	const bool bStoredResolved = ResolveDefaultBlockPlaneX(Level, StoredPlaneX, StoredSource, StoredHoldCount);
+	// 2026.12.10 Lee end
 
 	// 2) 抓点ごとに、平面が最新でないものだけソースを集める（読み取りのみ）
 	for (AActor* Actor : Level->Actors)
@@ -1691,13 +1695,16 @@ bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEd
 }
 
 // 2026.12.05 李奕勋 start
-bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
-{
-	// 既定（ブロックタグ無し抓点のみ）の投票 ResolveDefaultBlockPlaneX への窓口。
-	// ワールドからレベルへ詰め替えるだけ。タグ付き抓点は既定投票から除外される。
-	ULevel* Level = World ? World->GetCurrentLevel() : nullptr;
-	return ResolveDefaultBlockPlaneX(Level, OutPlaneX, OutSource, OutHoldCount);
-}
+// 2026.12.10 Lee start
+// 転送ラッパー ResolveLevelPlaneX を廃止。元のコードは消さない
+//bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
+//{
+//	// 既定（ブロックタグ無し抓点のみ）の投票 ResolveDefaultBlockPlaneX への窓口。
+//	// ワールドからレベルへ詰め替えるだけ。タグ付き抓点は既定投票から除外される。
+//	ULevel* Level = World ? World->GetCurrentLevel() : nullptr;
+//	return ResolveDefaultBlockPlaneX(Level, OutPlaneX, OutSource, OutHoldCount);
+//}
+// 2026.12.10 Lee end
 
 // 旧実装（投票本体）。ULevel* 版の ResolveDefaultBlockPlaneX へ移したため退避（元コードは消さない）。
 //bool LeeClimbSurfaceBake::ResolveLevelPlaneX(UWorld* World, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
