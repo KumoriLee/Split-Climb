@@ -97,6 +97,20 @@ public:
 	 * @return 見つかったマーカー。入力が不正または見つからない場合は nullptr。
 	 */
 	static ATargetPoint* FindGripBlockMarker(ULevel* Level, const FGuid& BlockId);
+
+	// 2026.12.09 李奕勋 start
+	/** @brief マーカーに保存した手動範囲を世界 YZ 座標で取得する。 */
+	static TOptional<FBox2D> ReadBlockBounds(const ATargetPoint* Marker);
+
+	/** @brief 抓点の所属区块に手動範囲があれば取得する。 */
+	static TOptional<FBox2D> ReadHoldBlockBounds(const AActor* Hold);
+
+	/** @brief 手動範囲を保存する。未設定の値を渡すと自動範囲へ戻す。 */
+	static void SetBlockBounds(ATargetPoint& Marker, const TOptional<FBox2D>& Bounds);
+
+	/** @brief 貼附岩面を抓点の盒体だけで裁切し、区块で裁切する前の三角形を取得する。 */
+	static bool ClipAttachedRock(AActor* Hold, TArray<FVector>& OutWorldVertices, FString& OutMessage);
+	// 2026.12.09 李奕勋 end
 	// 2026.12.05 李奕勋 end
 
 	/**

@@ -494,6 +494,9 @@ private:
 		TOptional<FGuid> BlockId;                     //!< 所属区块（空＝既定／無タグ）
 		double PlaneX = 0.0;                          //!< この組の実深度（cm）
 		FBox2D YzBounds = FBox2D(ForceInit);          //!< この組の実頂点の YZ 包囲箱（cm）
+		// 2026.12.09 李奕勋 start
+		TOptional<FBox2D> ManualBounds;               //!< 区块に指定した世界 YZ の裁切範囲
+		// 2026.12.09 李奕勋 end
 		TArray<FLeeRoutePlaneProjTriangle> Triangles; //!< ライン描画用の実頂点三角形
 		bool bHasVertices = false;                    //!< 1 つでも実頂点を読めたか
 	};
@@ -514,7 +517,11 @@ private:
 	 *        すべて SDPG_Foreground で描き、岩壁越しにも見えるようにする。
 	 *        いずれの描画もヒットプロキシを設定しないため、入力拾取の対象にならない。
 	 */
-	void DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const double InPlaneX, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const;
+	// 2026.12.09 李奕勋 start
+	//void DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const double InPlaneX, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const;
+	void DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, double InPlaneX, const FVector2D& InMinYz,
+		const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles, bool bIsActiveBlock) const;
+	// 2026.12.09 李奕勋 end
 	// 2026.12.04 李奕勋 end
 
 	/** @brief スクリーン座標からワールドレイを生成して面トレースする。 */
@@ -680,6 +687,14 @@ public:
 	 */
 	FString SetActiveGripBlockDepth(double InDepth);
 	// 2026.12.05 李奕勋 end
+
+	// 2026.12.09 李奕勋 start
+	/** @brief 現在の区块の手動幅と高さ（cm）。自動範囲では未設定を返す。 */
+	TOptional<FVector2D> GetActiveGripBlockSize() const;
+
+	/** @brief 手動寸法の適用または自動範囲への復帰と、区块内の抓点の再烘焙を行う。 */
+	FString SetActiveGripBlockSize(const TOptional<FVector2D>& InSize);
+	// 2026.12.09 李奕勋 end
 
 private:
 	// モード・拾取状態

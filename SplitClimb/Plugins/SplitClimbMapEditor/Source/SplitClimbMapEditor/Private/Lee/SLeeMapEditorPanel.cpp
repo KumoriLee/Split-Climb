@@ -27,6 +27,11 @@
 #include "Widgets/Input/SNumericEntryBox.h"
 // 2026.12.05 李奕勋 end
 #include "Widgets/Input/SSpinBox.h"
+// 2026.12.09 李奕勋 start
+#include "Misc/DefaultValueHelper.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBox.h"
+// 2026.12.09 李奕勋 end
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSeparator.h"
 #include "Widgets/Layout/SWrapBox.h"
@@ -40,6 +45,137 @@
 
 namespace
 {
+	// 2026.12.09 李奕勋 start
+	/** @brief 抓握区块の寸法入力と編集中の値を管理する。 */
+	class SLeeGripBlockSizeControls : public SCompoundWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SLeeGripBlockSizeControls) {}
+			SLATE_ARGUMENT(TSharedPtr<FLeeMapEditorTool>, Tool)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			Tool = InArgs._Tool;
+			ChildSlot
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+				[
+					SNew(SHorizontalBox)
+					.IsEnabled_Lambda([this] { return Tool->GetActiveGripBlockId().IsValid(); })
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+					[
+						SNew(STextBlock).Text(LOCTEXT("GripBlockWidth", "宽 Y（cm）"))
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SBox).WidthOverride(76.0f)
+						[
+							SAssignNew(WidthInput, SEditableTextBox)
+							.HintText(LOCTEXT("GripBlockAutoWidth", "自动"))
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12.0f, 0.0f, 6.0f, 0.0f)
+					[
+						SNew(STextBlock).Text(LOCTEXT("GripBlockHeight", "高 Z（cm）"))
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SBox).WidthOverride(76.0f)
+						[
+							SAssignNew(HeightInput, SEditableTextBox)
+							.HintText(LOCTEXT("GripBlockAutoHeight", "自动"))
+						]
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+				[
+					SNew(SHorizontalBox)
+					.IsEnabled_Lambda([this] { return Tool->GetActiveGripBlockId().IsValid(); })
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)
+					[
+						SNew(SButton)
+						.Text(LOCTEXT("ApplyGripBlockSize", "应用宽高"))
+						.ToolTipText(LOCTEXT("ApplyGripBlockSizeTip", "按宽高裁切当前区块的抓握碰撞"))
+						.OnClicked(this, &SLeeGripBlockSizeControls::ApplySize, false)
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SButton)
+						.Text(LOCTEXT("ResetGripBlockSize", "恢复自动范围"))
+						.IsEnabled_Lambda([this] { return Tool->GetActiveGripBlockSize().IsSet(); })
+						.OnClicked(this, &SLeeGripBlockSizeControls::ApplySize, true)
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SAssignNew(FeedbackText, STextBlock).AutoWrapText(true)
+				]
+			];
+			RefreshInputs();
+			RegisterActiveTimer(0.25f, FWidgetActiveTimerDelegate::CreateSP(this, &SLeeGripBlockSizeControls::PollSize));
+		}
+
+	private:
+		/** @brief 選択や Undo/Redo 後の値を反映し、未適用の入力は保持する。 */
+		EActiveTimerReturnType PollSize(double, float)
+		{
+			RefreshInputs();
+			return EActiveTimerReturnType::Continue;
+		}
+
+		void RefreshInputs()
+		{
+			const FGuid BlockId = Tool->GetActiveGripBlockId();
+			const TOptional<FVector2D> Size = Tool->GetActiveGripBlockSize();
+			if (BlockId == DisplayedBlockId && Size == DisplayedBlockSize)
+			{
+				return;
+			}
+
+			DisplayedBlockId = BlockId;
+			DisplayedBlockSize = Size;
+			WidthInput->SetText(Size.IsSet() ? FText::FromString(FString::Printf(TEXT("%.17g"), Size->X)) : FText::GetEmpty());
+			HeightInput->SetText(Size.IsSet() ? FText::FromString(FString::Printf(TEXT("%.17g"), Size->Y)) : FText::GetEmpty());
+		}
+
+		FReply ApplySize(bool bUseAutomatic)
+		{
+			if (Tool->GetActiveGripBlockId() != DisplayedBlockId)
+			{
+				RefreshInputs();
+				return FReply::Handled();
+			}
+
+			TOptional<FVector2D> Size;
+			if (!bUseAutomatic)
+			{
+				double Width = 0.0;
+				double Height = 0.0;
+				if (!FDefaultValueHelper::ParseDouble(WidthInput->GetText().ToString(), Width)
+					|| !FDefaultValueHelper::ParseDouble(HeightInput->GetText().ToString(), Height))
+				{
+					FeedbackText->SetText(LOCTEXT("InvalidGripBlockSize", "请输入宽和高，单位为厘米"));
+					return FReply::Handled();
+				}
+				Size.Emplace(Width, Height);
+			}
+
+			FeedbackText->SetText(FText::FromString(Tool->SetActiveGripBlockSize(Size)));
+			RefreshInputs();
+			return FReply::Handled();
+		}
+
+		TSharedPtr<FLeeMapEditorTool> Tool;
+		TSharedPtr<SEditableTextBox> WidthInput;
+		TSharedPtr<SEditableTextBox> HeightInput;
+		TSharedPtr<STextBlock> FeedbackText;
+		FGuid DisplayedBlockId;
+		TOptional<FVector2D> DisplayedBlockSize;
+	};
+	// 2026.12.09 李奕勋 end
+
 	/** @brief 区切り見出しテキストを生成する。 */
 	TSharedRef<SWidget> MakeSectionHeader(const FText& InText)
 	{
@@ -605,6 +741,12 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 				.OnValueCommitted(this, &SLeeMapEditorPanel::HandleGripPlaneDepthCommitted)
 			]
 		]
+		// 2026.12.09 李奕勋 start
+		+ SScrollBox::Slot().Padding(6.0f, 2.0f)
+		[
+			SNew(SLeeGripBlockSizeControls).Tool(Tool)
+		]
+		// 2026.12.09 李奕勋 end
 		+ SScrollBox::Slot().Padding(6.0f, 2.0f)
 		[
 			SAssignNew(GripBlockFeedbackText, STextBlock)

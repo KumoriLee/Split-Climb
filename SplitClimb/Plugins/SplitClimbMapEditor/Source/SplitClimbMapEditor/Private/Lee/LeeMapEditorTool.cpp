@@ -1620,8 +1620,24 @@ void FLeeMapEditorTool::RenderRoutePlanePreview(FPrimitiveDrawInterface* PDI)
 
 	// 各組は自分の三角形の YZ 包囲範囲と実深度だけで描く。
 	// 余白と最小寸法は従来の既定を組ごとに適用する
+	// 2026.12.09 李奕勋 start
+	const FGuid SelectedBlockId = GetActiveGripBlockId();
+	// 2026.12.09 李奕勋 end
 	for (const FLeeRoutePlanePreviewGroup& Group : Groups)
 	{
+		// 2026.12.09 李奕勋 start
+		/** @brief 既定区块は無タグなので、孤立した無効なタグとは区別する。 */
+		const bool bIsActiveBlock = SelectedBlockId.IsValid()
+			? Group.BlockId.IsSet() && *Group.BlockId == SelectedBlockId
+			: !Group.BlockId.IsSet();
+		if (Group.ManualBounds.IsSet())
+		{
+			//DrawRoutePlanePreview(PDI, Group.PlaneX, Group.ManualBounds->Min, Group.ManualBounds->Max, Group.Triangles);
+			DrawRoutePlanePreview(PDI, Group.PlaneX, Group.ManualBounds->Min, Group.ManualBounds->Max,
+				Group.Triangles, bIsActiveBlock);
+			continue;
+		}
+		// 2026.12.09 李奕勋 end
 		if (!Group.bHasVertices)
 		{
 			continue;
@@ -1636,7 +1652,10 @@ void FLeeMapEditorTool::RenderRoutePlanePreview(FPrimitiveDrawInterface* PDI)
 		const double HalfZ = FMath::Max(LeeMapEditor::RoutePlaneIndicatorHalfSize, (MaxZ - MinZ) * 0.5 + RoutePlaneGridMarginCm);
 		const FVector2D GridMinYz(CenterY - HalfY, CenterZ - HalfZ);
 		const FVector2D GridMaxYz(CenterY + HalfY, CenterZ + HalfZ);
-		DrawRoutePlanePreview(PDI, Group.PlaneX, GridMinYz, GridMaxYz, Group.Triangles);
+		// 2026.12.09 李奕勋 start
+		//DrawRoutePlanePreview(PDI, Group.PlaneX, GridMinYz, GridMaxYz, Group.Triangles);
+		DrawRoutePlanePreview(PDI, Group.PlaneX, GridMinYz, GridMaxYz, Group.Triangles, bIsActiveBlock);
+		// 2026.12.09 李奕勋 end
 	}
 }
 // 2026.12.05 李奕勋 end
@@ -1914,14 +1933,38 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(TArray<FLeeRoutePlanePrevie
 	// レベル走査はこの CollectHoldActors 1 回のみ（以降は返された配列を再利用する）。
 	// タグではなく実抓点クラス＋盒体で判定済みの抓点一覧を使う
 	const TArray<AActor*> HoldActors = CollectHoldActors();
-	if (HoldActors.Num() == 0)
-	{
-		return false;
-	}
-
+	// 2026.12.09 李奕勋 start
+	//if (HoldActors.Num() == 0)
+	//{
+	//	return false;
+	//}
+	// 2026.12.09 李奕勋 end
 	int32 RemainingSegments = RoutePlaneProjMaxSegmentsPerFrame;
-	int32 DrawableHoldCount = 0;
+	// 2026.12.09 李奕勋 start
+	//int32 DrawableHoldCount = 0;
+	// 2026.12.09 李奕勋 end
 	OutGroups.Reset();
+
+	// 2026.12.09 李奕勋 start
+	/** @brief 手動範囲は有効な衝突三角形がなくても表示する。 */
+	const UWorld* World = GetWorldSafe();
+	const ULevel* Level = World ? World->GetCurrentLevel() : nullptr;
+	if (Level)
+	{
+		for (const AActor* Actor : Level->Actors)
+		{
+			const ATargetPoint* Marker = Cast<ATargetPoint>(Actor);
+			const TOptional<FBox2D> Bounds = LeeClimbSurfaceBake::ReadBlockBounds(Marker);
+			if (Bounds.IsSet() && FMath::IsFinite(Marker->GetActorLocation().X))
+			{
+				FLeeRoutePlanePreviewGroup& Group = OutGroups.AddDefaulted_GetRef();
+				Group.BlockId = Marker->GetActorGuid();
+				Group.PlaneX = Marker->GetActorLocation().X;
+				Group.ManualBounds = Bounds;
+			}
+		}
+	}
+	// 2026.12.09 李奕勋 end
 
 	TArray<FVector> PlaneWorldVertices;
 	for (AActor* HoldActor : HoldActors)
@@ -1943,7 +1986,9 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(TArray<FLeeRoutePlanePrevie
 		{
 			continue;
 		}
-		++DrawableHoldCount;
+		// 2026.12.09 李奕勋 start
+		//++DrawableHoldCount;
+		// 2026.12.09 李奕勋 end
 
 		// 所属区块（無タグは既定＝空）と実深度（面は YZ 平行なので先頭頂点の X がそのまま組の X）
 		const TOptional<FGuid> HoldBlockId = LeeClimbSurfaceBake::ReadHoldBlockId(HoldActor);
@@ -2015,13 +2060,16 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(TArray<FLeeRoutePlanePrevie
 	}
 
 	// 烘焙済みの面が 1 枚も無い（全部 未烘焙・空・移行前）なら描かない
-	if (DrawableHoldCount == 0)
-	{
-		return false;
-	}
+	// 2026.12.09 李奕勋 start
+	//if (DrawableHoldCount == 0)
+	//{
+	//	return false;
+	//}
 	for (const FLeeRoutePlanePreviewGroup& Group : OutGroups)
 	{
-		if (Group.bHasVertices)
+		//if (Group.bHasVertices)
+		if (Group.bHasVertices || Group.ManualBounds.IsSet())
+		// 2026.12.09 李奕勋 end
 		{
 			return true;
 		}
@@ -2034,7 +2082,11 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(TArray<FLeeRoutePlanePrevie
 //void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const
 //{
 //	const double PlaneX = RoutePlaneBaseX;
-void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const double InPlaneX, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const
+// 2026.12.09 李奕勋 start
+//void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const double InPlaneX, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const
+void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, double InPlaneX, const FVector2D& InMinYz,
+	const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles, bool bIsActiveBlock) const
+// 2026.12.09 李奕勋 end
 {
 	// グリッドと外枠はレベルの平面 X へ描く。烘焙面のラインは引数の実頂点（保存された X）のまま
 	const double PlaneX = InPlaneX;
@@ -2049,9 +2101,15 @@ void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, cons
 	// グリッドは薄い半透明シアン、外枠・投影ラインはより明るいシアン。
 	// すべて SDPG_Foreground で描き、岩壁越しにも見えるようにする。
 	// ヒットプロキシを設定しないため、これらの線が入力拾取へ影響することはない
-	const FLinearColor GridColor(0.15f, 1.0f, 0.90f, 0.30f);
-	const FLinearColor FrameColor(0.15f, 1.0f, 0.90f);
-	const FLinearColor ProjColor(0.55f, 1.0f, 1.0f);
+	// 2026.12.09 李奕勋 start
+	//const FLinearColor GridColor(0.15f, 1.0f, 0.90f, 0.30f);
+	//const FLinearColor FrameColor(0.15f, 1.0f, 0.90f);
+	//const FLinearColor ProjColor(0.55f, 1.0f, 1.0f);
+	/** @brief 選択中の区块は橙色にし、烘焙面の線をグリッドより明るくする。 */
+	const FLinearColor FrameColor = bIsActiveBlock ? FLinearColor(1.0f, 0.42f, 0.035f) : FLinearColor(0.15f, 1.0f, 0.90f);
+	const FLinearColor GridColor = FrameColor.CopyWithNewOpacity(0.30f);
+	const FLinearColor ProjColor = bIsActiveBlock ? FLinearColor(1.0f, 0.68f, 0.28f) : FLinearColor(0.55f, 1.0f, 1.0f);
+	// 2026.12.09 李奕勋 end
 
 	// Axis 0: Y 方向へ並ぶ縦線（Z 軸に平行）、Axis 1: Z 方向へ並ぶ横線（Y 軸に平行）。
 	// 範囲内のステップ倍数ごとに引き、両端は外枠に任せる
@@ -4180,6 +4238,9 @@ void FLeeMapEditorTool::SetActiveGripBlockId(const FGuid& InId)
 	{
 		ActiveGripBlockId = InId;
 		NotifyChanged();
+		// 2026.12.09 李奕勋 start
+		InvalidateAllLevelViewports();
+		// 2026.12.09 李奕勋 end
 	}
 }
 
@@ -4290,7 +4351,13 @@ FString FLeeMapEditorTool::CreateGripBlockFromSelection()
 	}
 	TArray<FVector> SourceVertices;
 	FString GeometryMessage;
-	if (!CollectHoldGeometryForBlock(SourceHold, SourceVertices, GeometryMessage))
+	// 2026.12.09 李奕勋 start
+	//if (!CollectHoldGeometryForBlock(SourceHold, SourceVertices, GeometryMessage))
+	const bool bHasGeometry = LeeClimbSurfaceBake::ReadHoldBlockBounds(SourceHold).IsSet()
+		? LeeClimbSurfaceBake::ClipAttachedRock(SourceHold, SourceVertices, GeometryMessage)
+		: CollectHoldGeometryForBlock(SourceHold, SourceVertices, GeometryMessage);
+	if (!bHasGeometry)
+	// 2026.12.09 李奕勋 end
 	{
 		return FString::Printf(TEXT("创建失败：%s"), *GeometryMessage);
 	}
@@ -4495,6 +4562,10 @@ FString FLeeMapEditorTool::MoveSelectedHoldsToActiveGripBlock()
 	};
 	TArray<FPendingBlockMove> Pending;
 	int32 SkippedCount = 0;
+	// 2026.12.09 李奕勋 start
+	const bool bTargetHasBounds = LeeClimbSurfaceBake::ReadBlockBounds(
+		LeeClimbSurfaceBake::FindGripBlockMarker(Level, TargetBlockId)).IsSet();
+	// 2026.12.09 李奕勋 end
 	for (AActor* HoldActor : SelectedHolds)
 	{
 		// 既に転送先にいる抓点はスキップ：既定は「無タグ」だけ、明示区块は「設定済みかつ同 GUID」。
@@ -4510,7 +4581,14 @@ FString FLeeMapEditorTool::MoveSelectedHoldsToActiveGripBlock()
 		}
 		TArray<FVector> Vertices;
 		FString GeometryMessage;
-		if (!CollectHoldGeometryForBlock(HoldActor, Vertices, GeometryMessage))
+		// 2026.12.09 李奕勋 start
+		//if (!CollectHoldGeometryForBlock(HoldActor, Vertices, GeometryMessage))
+		const bool bNeedsRockGeometry = bTargetHasBounds || LeeClimbSurfaceBake::ReadHoldBlockBounds(HoldActor).IsSet();
+		const bool bHasGeometry = bNeedsRockGeometry
+			? LeeClimbSurfaceBake::ClipAttachedRock(HoldActor, Vertices, GeometryMessage)
+			: CollectHoldGeometryForBlock(HoldActor, Vertices, GeometryMessage);
+		if (!bHasGeometry)
+		// 2026.12.09 李奕勋 end
 		{
 			return FString::Printf(TEXT("转移失败：[%s] %s"), *HoldActor->GetActorLabel(), *GeometryMessage);
 		}
@@ -4696,6 +4774,133 @@ FString FLeeMapEditorTool::SetActiveGripBlockDepth(double InDepth)
 		*Marker->GetActorLabel(), InDepth, OkCount, Pending.Num());
 }
 // 2026.12.05 李奕勋 end
+
+// 2026.12.09 李奕勋 start
+TOptional<FVector2D> FLeeMapEditorTool::GetActiveGripBlockSize() const
+{
+	const ATargetPoint* Marker = LeeClimbSurfaceBake::FindGripBlockMarker(GetLeeBlockEditorLevelSafe(), ActiveGripBlockId);
+	const TOptional<FBox2D> Bounds = LeeClimbSurfaceBake::ReadBlockBounds(Marker);
+	return Bounds.IsSet() ? TOptional<FVector2D>(Bounds->GetSize()) : TOptional<FVector2D>();
+}
+
+FString FLeeMapEditorTool::SetActiveGripBlockSize(const TOptional<FVector2D>& InSize)
+{
+	if (InSize.IsSet() && (!FMath::IsFinite(InSize->X) || !FMath::IsFinite(InSize->Y)
+		|| InSize->X <= 0.0 || InSize->Y <= 0.0))
+	{
+		return TEXT("调整失败：宽和高必须是大于 0 的有限数值");
+	}
+
+	ULevel* Level = GetLeeBlockEditorLevelSafe();
+	ATargetPoint* Marker = LeeClimbSurfaceBake::FindGripBlockMarker(Level, ActiveGripBlockId);
+	if (!Marker || !FMath::IsFinite(Marker->GetActorLocation().X))
+	{
+		return TEXT("调整失败：请先选择一个有效的显式区块");
+	}
+	if (GEditor->IsTransactionActive())
+	{
+		return TEXT("调整失败：编辑器已在其他事务中，请先结束当前操作");
+	}
+
+	const TOptional<FBox2D> OldBounds = LeeClimbSurfaceBake::ReadBlockBounds(Marker);
+	if (!InSize.IsSet() && !OldBounds.IsSet())
+	{
+		return TEXT("当前区块已使用自动范围");
+	}
+	if (InSize.IsSet() && OldBounds.IsSet() && *InSize == OldBounds->GetSize())
+	{
+		return TEXT("区块宽高未变");
+	}
+
+	/** @brief 編集前に全メンバーの元岩面を取得する。裁切済みの生成面では範囲を復元できない。 */
+	struct FBlockMemberGeometry
+	{
+		AActor* Hold = nullptr;
+		TArray<FVector> Vertices;
+	};
+	TArray<FBlockMemberGeometry> Members;
+	FBox2D SourceBounds(ForceInit);
+	for (AActor* Actor : Level->Actors)
+	{
+		if (!LeeClimbSurfaceBake::IsHoldActor(Actor) || LeeClimbSurfaceBake::ReadHoldBlockId(Actor) != ActiveGripBlockId)
+		{
+			continue;
+		}
+		FBlockMemberGeometry& Member = Members.AddDefaulted_GetRef();
+		Member.Hold = Actor;
+		FString Error;
+		if (!LeeClimbSurfaceBake::ClipAttachedRock(Actor, Member.Vertices, Error))
+		{
+			return FString::Printf(TEXT("调整失败：[%s] %s"), *Actor->GetActorLabel(), *Error);
+		}
+		if (InSize.IsSet() && !OldBounds.IsSet())
+		{
+			for (const FVector& Vertex : Member.Vertices)
+			{
+				SourceBounds += FVector2D(Vertex.Y, Vertex.Z);
+			}
+		}
+	}
+
+	const FVector MarkerLocation = Marker->GetActorLocation();
+	TOptional<FBox2D> NewBounds;
+	if (InSize.IsSet())
+	{
+		FVector2D Center(MarkerLocation.Y, MarkerLocation.Z);
+		if (OldBounds.IsSet())
+		{
+			Center = OldBounds->GetCenter();
+		}
+		else if (SourceBounds.bIsValid)
+		{
+			Center = SourceBounds.GetCenter();
+		}
+		const FVector2D HalfSize = *InSize * 0.5;
+		const FVector2D Min = Center - HalfSize;
+		const FVector2D Max = Center + HalfSize;
+		if (Min.ContainsNaN() || Max.ContainsNaN() || Min.X >= Max.X || Min.Y >= Max.Y
+			|| Min.GetAbsMax() > HALF_WORLD_MAX || Max.GetAbsMax() > HALF_WORLD_MAX)
+		{
+			return TEXT("调整失败：该尺寸无法在当前区块中心形成有效的世界范围");
+		}
+		NewBounds.Emplace(Min, Max);
+	}
+
+	TUniquePtr<FScopedTransaction> Transaction = MakeUnique<FScopedTransaction>(
+		TEXT("SplitClimbMapEditor"),
+		NSLOCTEXT("SplitClimbMapEditor", "GripBlockSizeTransaction", "SplitClimb 抓握区块 宽高"),
+		Marker);
+	if (!Transaction->IsOutstanding())
+	{
+		return TEXT("调整失败：事务开启失败");
+	}
+
+	LeeClimbSurfaceBake::SetBlockBounds(*Marker, NewBounds);
+	for (const FBlockMemberGeometry& Member : Members)
+	{
+		Member.Hold->Modify();
+		FString Message;
+		if (!LeeClimbSurfaceBake::ProjectToPlane(Member.Hold, MarkerLocation.X, Member.Vertices, Message))
+		{
+			Transaction.Reset();
+			GEditor->UndoTransaction(/*bPollForCompletion*/ false);
+			NotifyChanged();
+			InvalidateAllLevelViewports();
+			return FString::Printf(TEXT("调整失败：[%s] %s，已回滚本次调整"), *Member.Hold->GetActorLabel(), *Message);
+		}
+	}
+	Transaction.Reset();
+
+	LastCheck = LeeMapEditor::FLeeCheckResult();
+	LastNoticeMessage.Reset();
+	NotifyChanged();
+	InvalidateAllLevelViewports();
+	return InSize.IsSet()
+		? FString::Printf(TEXT("已设置区块 [%s] 宽 %.2f cm、高 %.2f cm，已更新 %d 个抓点"),
+			*Marker->GetActorLabel(), InSize->X, InSize->Y, Members.Num())
+		: FString::Printf(TEXT("区块 [%s] 已恢复自动范围，已更新 %d 个抓点"), *Marker->GetActorLabel(), Members.Num());
+}
+// 2026.12.09 李奕勋 end
 
 void FLeeMapEditorTool::NotifyChanged()
 {
