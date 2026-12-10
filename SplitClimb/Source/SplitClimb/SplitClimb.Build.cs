@@ -12,6 +12,11 @@ public class SplitClimb : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
+		// 2026.12.10 李奕勋 start
+		PublicDependencyModuleNames.Add("UMG");
+		PrivateDependencyModuleNames.Add("SlateCore");
+		// 2026.12.10 李奕勋 end
+
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		

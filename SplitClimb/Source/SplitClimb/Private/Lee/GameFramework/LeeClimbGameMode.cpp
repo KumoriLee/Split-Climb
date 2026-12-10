@@ -1,0 +1,411 @@
+#include "Lee/GameFramework/LeeClimbGameMode.h"
+
+#include "Blueprint/UserWidget.h"
+#include "CoreGlobals.h"
+#include "Engine/DataTable.h"
+#include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerStart.h"
+#include "Lee/Actor/LeeClimbCheckpoint.h"
+#include "Lee/Actor/LeeClimbTriggerVolume.h"
+#include "Lee/Component/LeeBgmComponent.h"
+#include "Lee/Component/LeeNarrativeComponent.h"
+#include "Lee/UI/LeeMainHUDWidget.h"
+#include "Lee/UI/LeeResultWidget.h"
+#include "Tanimura/Actor/ClimbCharacter.h"
+#include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogLeeClimbGameMode, Log, All);
+
+namespace
+{
+	constexpr float HUDRefreshInterval = 0.1f;
+
+	int32 GetOrder(const ALeeClimbCheckpoint* Checkpoint)
+	{
+		return IsValid(Checkpoint) ? Checkpoint->GetCheckpointOrder() : INDEX_NONE;
+	}
+}
+
+ALeeClimbGameMode::ALeeClimbGameMode()
+{
+	DefaultPawnClass = AClimbCharacter::StaticClass();
+	MainHUDClass = ULeeMainHUDWidget::StaticClass();
+	ResultWidgetClass = ULeeResultWidget::StaticClass();
+	BgmComponent = CreateDefaultSubobject<ULeeBgmComponent>(TEXT("StageBgm"));
+	NarrativeComponent = CreateDefaultSubobject<ULeeNarrativeComponent>(TEXT("StageNarrative"));
+}
+
+void ALeeClimbGameMode::FinishRestartPlayer(AController* NewPlayer, const FRotator& StartRotation)
+{
+	Super::FinishRestartPlayer(NewPlayer, StartRotation);
+
+	APlayerController* PlayerController = Cast<APlayerController>(NewPlayer);
+	ACharacter* Character = PlayerController ? Cast<ACharacter>(PlayerController->GetPawn()) : nullptr;
+	if (!IsValid(Character) || !PlayerController->IsLocalController())
+	{
+		return;
+	}
+
+	if (MatchPhase == ELeeMatchPhase::WaitingToStart)
+	{
+		ActiveController = PlayerController;
+		ObserveCharacter(Character);
+		StartClimb(*PlayerController);
+	}
+	else if (MatchPhase == ELeeMatchPhase::Climbing && ActiveController.Get() == PlayerController && ActiveCharacter.Get() != Character)
+	{
+		ObserveCharacter(Character);
+		ALeeClimbTriggerVolume::RefreshForCharacter(Character);
+	}
+}
+
+void ALeeClimbGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(RespawnTimer);
+	GetWorldTimerManager().ClearTimer(HUDTimer);
+	ObserveCharacter(nullptr);
+	if (MainHUD)
+	{
+		MainHUD->RemoveFromParent();
+	}
+	if (ResultWidget)
+	{
+		ResultWidget->RemoveFromParent();
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void ALeeClimbGameMode::StartClimb(APlayerController& PlayerController)
+{
+	ClimbStartTime = GetWorld()->GetTimeSeconds();
+	MatchPhase = ELeeMatchPhase::Climbing;
+	BgmComponent->Configure(StageAudioConfig.Get());
+	NarrativeComponent->Configure(NarrativeTable.Get(), StageAudioConfig ? StageAudioConfig->GlobalNarrativeMinInterval : 2.0f);
+	NarrativeComponent->OnVoiceActiveChanged.AddUObject(BgmComponent.Get(), &ULeeBgmComponent::SetVoiceActive);
+
+	if (MainHUDClass)
+	{
+		MainHUD = CreateWidget<ULeeMainHUDWidget>(&PlayerController, MainHUDClass);
+		if (MainHUD)
+		{
+			MainHUD->AddToViewport();
+			NarrativeComponent->OnSubtitleUpdated.AddUObject(MainHUD.Get(), &ULeeMainHUDWidget::ShowSubtitle);
+			NarrativeComponent->OnSubtitleCleared.AddUObject(MainHUD.Get(), &ULeeMainHUDWidget::ClearSubtitle);
+			RefreshMainHUDTime();
+			GetWorldTimerManager().SetTimer(HUDTimer, this, &ALeeClimbGameMode::RefreshMainHUDTime, HUDRefreshInterval, true);
+		}
+	}
+
+	if (StageAudioConfig)
+	{
+		PlayBgm(StageAudioConfig->DefaultStageBgm.Get());
+	}
+	UE_LOG(LogLeeClimbGameMode, Log, TEXT("Climb started with %s."), *GetNameSafe(ActiveCharacter.Get()));
+	TriggerNarrative(ELeeNarrativeTriggerType::StageStart);
+	ALeeClimbTriggerVolume::RefreshForCharacter(ActiveCharacter.Get());
+}
+
+bool ALeeClimbGameMode::CanAcceptTrigger(const ACharacter* Character) const
+{
+	const APlayerController* PlayerController = ActiveController.Get();
+	return MatchPhase == ELeeMatchPhase::Climbing && IsValid(Character) && Character == ActiveCharacter.Get()
+		&& PlayerController && Character == PlayerController->GetPawn();
+}
+
+void ALeeClimbGameMode::NotifyCheckpointActivated(ACharacter* Character, ALeeClimbCheckpoint* Checkpoint)
+{
+	if (!CanAcceptTrigger(Character) || !IsValid(Checkpoint) || Checkpoint->GetWorld() != GetWorld())
+	{
+		return;
+	}
+
+	const int32 PreviousOrder = GetOrder(CurrentCheckpoint.Get());
+	const int32 ActivatedOrder = Checkpoint->GetCheckpointOrder();
+	const TWeakObjectPtr<ALeeClimbCheckpoint> Visit(Checkpoint);
+	const bool bFirstVisit = !VisitedCheckpoints.Contains(Visit);
+	VisitedCheckpoints.Add(Visit);
+	HighestCheckpointOrder = FMath::Max(HighestCheckpointOrder, ActivatedOrder);
+
+	if (!IsValid(CurrentCheckpoint.Get()) || ActivatedOrder > PreviousOrder)
+	{
+		CurrentCheckpoint = Checkpoint;
+		PlayBgm(Checkpoint->GetCheckpointBgmOverride());
+	}
+
+	UE_LOG(LogLeeClimbGameMode, Log, TEXT("Checkpoint %s (order %d, first visit: %s); active checkpoint: %s, highest order: %d."),
+		*GetNameSafe(Checkpoint), ActivatedOrder, bFirstVisit ? TEXT("true") : TEXT("false"),
+		*GetNameSafe(CurrentCheckpoint.Get()), HighestCheckpointOrder);
+	TriggerNarrative(bFirstVisit ? ELeeNarrativeTriggerType::CheckpointFirstReach : ELeeNarrativeTriggerType::CheckpointRevisit,
+		Checkpoint->GetCheckpointId(), PreviousOrder);
+}
+
+void ALeeClimbGameMode::RequestFallRespawn(ACharacter* Character, ALeeClimbCheckpoint* OverrideTarget, FName FallTag)
+{
+	if (!CanAcceptTrigger(Character))
+	{
+		return;
+	}
+
+	PendingRespawn = {Character, OverrideTarget, FallTag, GFrameCounter};
+	MatchPhase = ELeeMatchPhase::Respawning;
+	RespawnTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ALeeClimbGameMode::ProcessPendingRespawn);
+}
+
+void ALeeClimbGameMode::ProcessPendingRespawn()
+{
+	if (MatchPhase != ELeeMatchPhase::Respawning)
+	{
+		return;
+	}
+	if (PendingRespawn.RequestFrame == GFrameCounter)
+	{
+		/** @brief 同じフレーム内でタイマーが発火した場合は次回へ延期する。 */
+		RespawnTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ALeeClimbGameMode::ProcessPendingRespawn);
+		return;
+	}
+	const FPendingRespawn Request = PendingRespawn;
+	PendingRespawn = {};
+
+	APlayerController* PlayerController = ActiveController.Get();
+	ACharacter* PreviousCharacter = Request.Character.Get();
+	if (!PreviousCharacter || !PlayerController || PreviousCharacter != PlayerController->GetPawn())
+	{
+		MatchPhase = ELeeMatchPhase::Climbing;
+		UE_LOG(LogLeeClimbGameMode, Warning, TEXT("Respawn canceled because the falling character is no longer possessed."));
+		return;
+	}
+
+	const int32 PreviousOrder = GetOrder(CurrentCheckpoint.Get());
+	TArray<ALeeClimbCheckpoint*, TInlineAllocator<2>> Candidates;
+	if (ALeeClimbCheckpoint* OverrideTarget = Request.OverrideTarget.Get(); OverrideTarget
+		&& OverrideTarget->GetWorld() == GetWorld() && OverrideTarget->GetCheckpointOrder() < PreviousOrder)
+	{
+		Candidates.Add(OverrideTarget);
+	}
+	if (IsValid(CurrentCheckpoint.Get()))
+	{
+		Candidates.AddUnique(CurrentCheckpoint.Get());
+	}
+
+	ACharacter* NewCharacter = nullptr;
+	ALeeClimbCheckpoint* ResolvedCheckpoint = nullptr;
+	for (ALeeClimbCheckpoint* Candidate : Candidates)
+	{
+		NewCharacter = TryRespawnAt(*PlayerController, *PreviousCharacter, Candidate->GetSpawnTransform());
+		if (NewCharacter)
+		{
+			ResolvedCheckpoint = Candidate;
+			break;
+		}
+	}
+	if (!NewCharacter)
+	{
+		if (const APlayerStart* PlayerStart = Cast<APlayerStart>(FindPlayerStart(PlayerController)))
+		{
+			NewCharacter = TryRespawnAt(*PlayerController, *PreviousCharacter, PlayerStart->GetActorTransform());
+		}
+	}
+	if (!NewCharacter)
+	{
+		MatchPhase = ELeeMatchPhase::Climbing;
+		UE_LOG(LogLeeClimbGameMode, Warning, TEXT("All respawn candidates failed for %s; keeping the current character and progress."),
+			*GetNameSafe(PreviousCharacter));
+		return;
+	}
+
+	ObserveCharacter(NewCharacter);
+	PreviousCharacter->Destroy();
+	CurrentCheckpoint = ResolvedCheckpoint;
+	++TotalFallCount;
+	MatchPhase = ELeeMatchPhase::Climbing;
+
+	const bool bRolledBack = GetOrder(ResolvedCheckpoint) < PreviousOrder;
+	if (!ResolvedCheckpoint)
+	{
+		LastRespawnOutcome = ELeeRespawnOutcome::ReturnedToPlayerStart;
+	}
+	else
+	{
+		LastRespawnOutcome = bRolledBack ? ELeeRespawnOutcome::RolledBackToLowerCheckpoint : ELeeRespawnOutcome::ReturnedToCurrentCheckpoint;
+	}
+	if (bRolledBack && StageAudioConfig && StageAudioConfig->bUpdateBgmOnRollback)
+	{
+		USoundBase* CheckpointBgm = ResolvedCheckpoint ? ResolvedCheckpoint->GetCheckpointBgmOverride() : nullptr;
+		PlayBgm(CheckpointBgm ? CheckpointBgm : StageAudioConfig->DefaultStageBgm.Get());
+	}
+
+	ELeeNarrativeTriggerType TriggerType = bRolledBack ? ELeeNarrativeTriggerType::FallRollbackLowerCheckpoint
+		: ELeeNarrativeTriggerType::FallRespawnSameCheckpoint;
+	if (FallCountMilestones.Contains(TotalFallCount))
+	{
+		TriggerType = ELeeNarrativeTriggerType::FallCountMilestone;
+	}
+	const FName TargetId = !Request.FallTag.IsNone() ? Request.FallTag : (ResolvedCheckpoint ? ResolvedCheckpoint->GetCheckpointId() : NAME_None);
+	UE_LOG(LogLeeClimbGameMode, Log, TEXT("Respawn %d succeeded at %s (order %d -> %d) with %s."), TotalFallCount,
+		ResolvedCheckpoint ? *GetNameSafe(ResolvedCheckpoint) : TEXT("PlayerStart"), PreviousOrder, GetOrder(ResolvedCheckpoint),
+		*GetNameSafe(NewCharacter));
+	TriggerNarrative(TriggerType, TargetId, PreviousOrder);
+	ALeeClimbTriggerVolume::RefreshForCharacter(NewCharacter, ResolvedCheckpoint);
+}
+
+ACharacter* ALeeClimbGameMode::TryRespawnAt(APlayerController& PlayerController, ACharacter& PreviousCharacter, const FTransform& Transform)
+{
+	if (!IsValid(&PreviousCharacter) || PlayerController.GetPawn() != &PreviousCharacter)
+	{
+		return nullptr;
+	}
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
+	ACharacter* NewCharacter = GetWorld()->SpawnActor<ACharacter>(PreviousCharacter.GetClass(), Transform, SpawnParameters);
+	if (!IsValid(NewCharacter))
+	{
+		UE_LOG(LogLeeClimbGameMode, Verbose, TEXT("Respawn location blocked at %s."), *Transform.GetLocation().ToString());
+		return nullptr;
+	}
+
+	PlayerController.Possess(NewCharacter);
+	if (PlayerController.GetPawn() != NewCharacter || !IsValid(NewCharacter))
+	{
+		if (!PlayerController.GetPawn() && IsValid(&PreviousCharacter))
+		{
+			PlayerController.Possess(&PreviousCharacter);
+		}
+		if (IsValid(NewCharacter))
+		{
+			NewCharacter->Destroy();
+		}
+		return nullptr;
+	}
+
+	PlayerController.SetControlRotation(NewCharacter->GetActorRotation());
+	SetPlayerDefaults(NewCharacter);
+	return NewCharacter;
+}
+
+void ALeeClimbGameMode::ObserveCharacter(ACharacter* Character)
+{
+	if (ACharacter* PreviousCharacter = ActiveCharacter.Get())
+	{
+		PreviousCharacter->MovementModeChangedDelegate.RemoveDynamic(this, &ALeeClimbGameMode::OnCharacterMovementModeChanged);
+	}
+	ActiveCharacter = Character;
+	ActiveFallStartZ.Reset();
+	if (Character)
+	{
+		Character->MovementModeChangedDelegate.AddUniqueDynamic(this, &ALeeClimbGameMode::OnCharacterMovementModeChanged);
+		if (Character->GetCharacterMovement()->IsFalling())
+		{
+			ActiveFallStartZ = Character->GetActorLocation().Z;
+		}
+	}
+}
+
+void ALeeClimbGameMode::OnCharacterMovementModeChanged(ACharacter* Character, EMovementMode PreviousMovementMode, uint8)
+{
+	if (!CanAcceptTrigger(Character))
+	{
+		return;
+	}
+
+	const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	if (Movement->IsFalling())
+	{
+		ActiveFallStartZ = Character->GetActorLocation().Z;
+	}
+	else if (PreviousMovementMode == MOVE_Falling && ActiveFallStartZ.IsSet())
+	{
+		const double FallDistance = ActiveFallStartZ.GetValue() - Character->GetActorLocation().Z;
+		ActiveFallStartZ.Reset();
+		if ((Movement->IsMovingOnGround() || Movement->MovementMode == MOVE_None) && FallDistance > HardFallNotifyDistanceCm)
+		{
+			UE_LOG(LogLeeClimbGameMode, Log, TEXT("Recovered from a %.1f cm fall without respawning."), FallDistance);
+			TriggerNarrative(ELeeNarrativeTriggerType::HardFallRecovered);
+		}
+	}
+}
+
+void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
+{
+	if (!CanAcceptTrigger(Character))
+	{
+		return;
+	}
+
+	ClearedTime = GetElapsedClimbSeconds();
+	MatchPhase = ELeeMatchPhase::StageCleared;
+	GetWorldTimerManager().ClearTimer(HUDTimer);
+	RefreshMainHUDTime();
+	if (StageAudioConfig)
+	{
+		PlayBgm(StageAudioConfig->StageClearBgm.Get());
+	}
+	TriggerNarrative(ELeeNarrativeTriggerType::StageClear);
+	UE_LOG(LogLeeClimbGameMode, Log, TEXT("Climb cleared in %.2f seconds after %d respawns."), ClearedTime, TotalFallCount);
+
+	APlayerController* PlayerController = ActiveController.Get();
+	Character->DisableInput(PlayerController);
+	Character->SetActorTickEnabled(false);
+	Character->GetCharacterMovement()->DisableMovement();
+	if (ResultWidgetClass)
+	{
+		ResultWidget = CreateWidget<ULeeResultWidget>(PlayerController, ResultWidgetClass);
+		if (ResultWidget)
+		{
+			ResultWidget->SetResult(ClearedTime, TotalFallCount);
+			ResultWidget->AddToViewport(10);
+			PlayerController->bShowMouseCursor = true;
+			FInputModeUIOnly InputMode;
+			InputMode.SetWidgetToFocus(ResultWidget->TakeWidget());
+			PlayerController->SetInputMode(InputMode);
+		}
+	}
+}
+
+void ALeeClimbGameMode::NotifyNarrativeTrigger(ACharacter* Character, FName Tag)
+{
+	if (CanAcceptTrigger(Character) && !Tag.IsNone())
+	{
+		TriggerNarrative(ELeeNarrativeTriggerType::CustomTag, Tag);
+	}
+}
+
+float ALeeClimbGameMode::GetElapsedClimbSeconds() const
+{
+	const UWorld* World = GetWorld();
+	if (World && (MatchPhase == ELeeMatchPhase::Climbing || MatchPhase == ELeeMatchPhase::Respawning))
+	{
+		return static_cast<float>(World->GetTimeSeconds() - ClimbStartTime);
+	}
+	return ClearedTime;
+}
+
+void ALeeClimbGameMode::RefreshMainHUDTime()
+{
+	if (MainHUD)
+	{
+		MainHUD->SetClimbTime(GetElapsedClimbSeconds());
+	}
+}
+
+void ALeeClimbGameMode::PlayBgm(USoundBase* Sound)
+{
+	if (Sound)
+	{
+		BgmComponent->TransitionToBgm(Sound, StageAudioConfig ? StageAudioConfig->DefaultCrossfadeSeconds : 1.5f);
+	}
+}
+
+void ALeeClimbGameMode::TriggerNarrative(ELeeNarrativeTriggerType TriggerType, FName TargetId, int32 PreviousOrder)
+{
+	FLeeNarrativeEventContext Context;
+	Context.TriggerType = TriggerType;
+	Context.TargetId = TargetId;
+	Context.TotalFallCount = TotalFallCount;
+	Context.CurrentCheckpointOrder = GetOrder(CurrentCheckpoint.Get());
+	Context.PreviousCheckpointOrder = PreviousOrder;
+	NarrativeComponent->Trigger(Context);
+}
