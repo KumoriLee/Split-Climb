@@ -17,7 +17,10 @@ namespace
 {
 	TAutoConsoleVariable<int32> DebugCheckpoints(
 		TEXT("splitclimb.DebugCheckpoints"), 1,
-		TEXT("Draw checkpoint and fall zone volumes in Play In Editor."));
+		// 2026.12.11 李奕勋 start
+		// TEXT("Draw checkpoint and fall zone volumes in Play In Editor."));
+		TEXT("Draw checkpoint, fall, narrative and goal volumes in Play In Editor."));
+		// 2026.12.11 李奕勋 end
 }
 #endif
 

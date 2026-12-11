@@ -3,7 +3,10 @@
 #include "Lee/GameFramework/LeeClimbGameMode.h"
 
 ALeeNarrativeTriggerZone::ALeeNarrativeTriggerZone()
-	: ALeeClimbTriggerVolume(TEXT("TriggerBox"))
+	// 2026.12.11 李奕勋 start
+	// : ALeeClimbTriggerVolume(TEXT("TriggerBox"))
+	: ALeeClimbTriggerVolume(TEXT("TriggerBox"), FColor(187, 112, 255))
+	// 2026.12.11 李奕勋 end
 {
 }
 

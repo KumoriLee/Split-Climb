@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Lee/Data/LeeClimbTypes.h"
+#include "Misc/Optional.h"
+#include "Templates/Tuple.h"
 #include "TimerManager.h"
 #include "LeeNarrativeComponent.generated.h"
 
@@ -39,6 +41,11 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	// 2026.12.10 李奕勋 start
+	/** @brief 選択先のイベント種別と対象。汎用台詞は対象なしの組に属する。 */
+	using FPlaybackGroup = TPair<ELeeNarrativeTriggerType, FName>;
+	// 2026.12.10 李奕勋 end
+
 	struct FRowHistory
 	{
 		int32 PlayCount = 0;
@@ -49,6 +56,9 @@ private:
 	{
 		FName Name;
 		int32 Priority;
+		// 2026.12.10 李奕勋 start
+		TOptional<FPlaybackGroup> OrderedGroup;
+		// 2026.12.10 李奕勋 end
 	};
 
 	UPROPERTY(Transient)
@@ -58,6 +68,9 @@ private:
 	TObjectPtr<UAudioComponent> VoiceComponent;
 
 	TMap<FName, FRowHistory> RowHistory;
+	// 2026.12.10 李奕勋 start
+	TMap<FPlaybackGroup, FName> LastStartedRowsByGroup;
+	// 2026.12.10 李奕勋 end
 	TArray<FPendingRow> PendingRows;
 	TArray<FLeeSubtitleSegment> ActiveSubtitles;
 	FTimerHandle SubtitleTimer;
@@ -72,12 +85,23 @@ private:
 	bool bVoiceActive = false;
 	bool bEndingPlay = false;
 
-	FName SelectRow(const FLeeNarrativeEventContext& Context, double Now) const;
+	// 2026.12.10 李奕勋 start
+	// FName SelectRow(const FLeeNarrativeEventContext& Context, double Now) const;
+	FName SelectRow(const FLeeNarrativeEventContext& Context, double Now, TOptional<FPlaybackGroup>& OutOrderedGroup) const;
+	bool IsRowPending(FName RowName) const;
+	int32 FindLastPendingIndex(const FPlaybackGroup& Group) const;
+	// 2026.12.10 李奕勋 end
 	const FLeeVoiceSubtitleRow* FindRow(FName RowName) const;
 	bool CanPlayRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now) const;
-	void Enqueue(FName RowName, int32 Priority);
+	// 2026.12.10 李奕勋 start
+	// void Enqueue(FName RowName, int32 Priority);
+	void Enqueue(FName RowName, int32 Priority, const TOptional<FPlaybackGroup>& OrderedGroup);
+	// 2026.12.10 李奕勋 end
 	void TryStartPending();
-	void StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now);
+	// 2026.12.10 李奕勋 start
+	// void StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now);
+	void StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now, const TOptional<FPlaybackGroup>& OrderedGroup);
+	// 2026.12.10 李奕勋 end
 	void AdvanceSubtitle();
 	void HandleVoicePlayStateChanged(const UAudioComponent* ChangedVoice, EAudioComponentPlayState PlayState);
 	void SetVoiceActive(bool bActive);

@@ -13,6 +13,9 @@ class SPLITCLIMB_API ALeeNarrativeTriggerZone : public ALeeClimbTriggerVolume
 public:
 	ALeeNarrativeTriggerZone();
 
+	/** @return この領域が要求する会話の識別タグ。 */
+	FName GetNarrativeTag() const { return NarrativeTag; }
+
 protected:
 	virtual bool MeetsActivationCondition(const ACharacter& Character) const override;
 	virtual void Activate(ACharacter& Character, ALeeClimbGameMode& GameMode) override;

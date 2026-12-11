@@ -99,6 +99,12 @@ struct SPLITCLIMB_API FLeeVoiceSubtitleRow : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<FLeeSubtitleSegment> Subtitles;
+
+	// 2026.12.10 李奕勋 start
+	/** @brief 同じイベントと対象に対する再生順。負の値は順序未指定。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ClampMin = "-1"))
+	int32 PlaybackOrder = INDEX_NONE;
+	// 2026.12.10 李奕勋 end
 };
 
 /** @brief 台詞を選ぶためのステージ進行情報。 */
@@ -150,4 +156,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative", meta = (ClampMin = "0.0"))
 	float GlobalNarrativeMinInterval = 2.0f;
+
+	// 2026.12.10 李奕勋 start
+	/** @brief ステージの演出設定で選択できる楽曲。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "BGM")
+	TArray<TObjectPtr<USoundBase>> MusicLibrary;
+	// 2026.12.10 李奕勋 end
 };

@@ -4,7 +4,10 @@
 #include "Lee/GameFramework/LeeClimbGameMode.h"
 
 ALeeClimbGoalZone::ALeeClimbGoalZone()
-	: ALeeClimbTriggerVolume(TEXT("GoalBox"))
+	// 2026.12.11 李奕勋 start
+	// : ALeeClimbTriggerVolume(TEXT("GoalBox"))
+	: ALeeClimbTriggerVolume(TEXT("GoalBox"), FColor(255, 198, 58))
+	// 2026.12.11 李奕勋 end
 {
 }
 

@@ -2,6 +2,7 @@
 
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Editor.h"
@@ -15,6 +16,7 @@
 #include "GameFramework/WorldSettings.h"
 #include "Lee/Actor/LeeClimbCheckpoint.h"
 #include "Lee/Actor/LeeClimbFallZone.h"
+#include "Lee/Actor/LeeClimbTriggerVolume.h"
 #include "Lee/GameFramework/LeeClimbGameMode.h"
 #include "LevelUtils.h"
 #include "ScopedTransaction.h"
@@ -188,5 +190,70 @@ ALeeClimbCheckpoint* Place(UWorld& World, const FVector& Origin, const FVector& 
 	GEditor->RedrawLevelEditingViewports();
 	Result = FText::Format(INVTEXT("已放置 {0}，序号 {1}。"), FText::FromName(Id), FText::AsNumber(Order));
 	return Point;
+}
+
+/** @brief 会話領域は表面の手前、ゴール領域は足場の上に初期配置する。 */
+AActor* PlaceZone(UWorld& World, EPlacementKind Kind, const FVector& Origin, const FVector& Direction, FText& Result)
+{
+	ULevel* Level = World.GetCurrentLevel();
+	if (&World != GetWorld() || !Level || !GEditor || GEditor->PlayWorld || FLevelUtils::IsLevelLocked(Level))
+	{
+		Result = INVTEXT("当前关卡无法编辑。");
+		return nullptr;
+	}
+
+	const auto* GameMode = Cast<ALeeClimbGameMode>(GetGameMode(World));
+	if (!GameMode)
+	{
+		Result = INVTEXT("请先在世界设置中为当前关卡选用主游戏模式。");
+		return nullptr;
+	}
+
+	const bool bGoal = Kind == EPlacementKind::Goal;
+	FHitResult Surface;
+	const FCollisionQueryParams PickParams(SCENE_QUERY_STAT(LeeFlowZonePick), true);
+	if (!World.LineTraceSingleByChannel(Surface, Origin, Origin + Direction * HALF_WORLD_MAX, ECC_Visibility, PickParams))
+	{
+		Result = INVTEXT("请点击视口中可选取的表面。");
+		return nullptr;
+	}
+	if (bGoal)
+	{
+		const ACharacter* Character = GameMode->DefaultPawnClass
+			? Cast<ACharacter>(GameMode->DefaultPawnClass->GetDefaultObject()) : nullptr;
+		const UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+		if (!Movement || !Movement->IsWalkable(Surface))
+		{
+			Result = INVTEXT("请把终点区放在默认角色可以站立的平台顶面。");
+			return nullptr;
+		}
+	}
+
+	const TCHAR* ClassPath = bGoal
+		? TEXT("/Game/Blueprints/GameFlow/BP_MainGoalZone.BP_MainGoalZone_C")
+		: TEXT("/Game/Blueprints/GameFlow/BP_MainNarrativeTrigger.BP_MainNarrativeTrigger_C");
+	UClass* Class = LoadClass<ALeeClimbTriggerVolume>(nullptr, ClassPath);
+	const ALeeClimbTriggerVolume* Defaults = Class ? Class->GetDefaultObject<ALeeClimbTriggerVolume>() : nullptr;
+	const UBoxComponent* Box = Defaults ? Cast<UBoxComponent>(Defaults->GetRootComponent()) : nullptr;
+	if (!Box)
+	{
+		Result = INVTEXT("找不到对应触发区蓝图的盒组件。");
+		return nullptr;
+	}
+
+	const FVector Normal = bGoal ? FVector::UpVector : Surface.ImpactNormal.GetSafeNormal();
+	const double BoxOffset = FVector::DotProduct(Normal.GetAbs(), Box->GetScaledBoxExtent());
+	const FVector Location = Surface.ImpactPoint + Normal * (BoxOffset + 1.0);
+	FScopedTransaction Transaction(bGoal ? INVTEXT("放置终点区") : INVTEXT("放置提示区"));
+	AActor* Zone = GEditor->AddActor(Level, Class, FTransform(Location), true);
+	if (!Zone)
+	{
+		Transaction.Cancel();
+		Result = INVTEXT("添加触发区失败。");
+		return nullptr;
+	}
+	GEditor->RedrawLevelEditingViewports();
+	Result = bGoal ? INVTEXT("已放置终点区。") : INVTEXT("已放置提示区，请在详情中填写提示标签。");
+	return Zone;
 }
 }

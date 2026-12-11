@@ -5,17 +5,19 @@
 #include "EditorViewportClient.h"
 #include "Engine/World.h"
 #include "InputCoreTypes.h"
+#include "Lee/Actor/LeeClimbCheckpoint.h"
 #include "Lee/LeeCheckpointEditor.h"
 
 const FEditorModeID FLeeCheckpointPlacementMode::Id(TEXT("EM_LeeStageCheckpoint"));
 
-void FLeeCheckpointPlacementMode::Start(UWorld& World, FOnPlacement Callback)
+void FLeeCheckpointPlacementMode::Start(UWorld& World, LeeCheckpointEditor::EPlacementKind Kind, FOnPlacement Callback)
 {
 	FEditorModeTools& Modes = GLevelEditorModeTools();
 	Modes.ActivateMode(Id);
 	if (auto* Mode = static_cast<FLeeCheckpointPlacementMode*>(Modes.GetActiveMode(Id)))
 	{
 		Mode->EditingWorld = &World;
+		Mode->PlacementKind = Kind;
 		Mode->OnPlacement = MoveTemp(Callback);
 	}
 }
@@ -23,6 +25,16 @@ void FLeeCheckpointPlacementMode::Start(UWorld& World, FOnPlacement Callback)
 bool FLeeCheckpointPlacementMode::IsActive()
 {
 	return GEditor && !IsEngineExitRequested() && GLevelEditorModeTools().IsModeActive(Id);
+}
+
+bool FLeeCheckpointPlacementMode::IsPlacing(LeeCheckpointEditor::EPlacementKind Kind)
+{
+	if (!IsActive())
+	{
+		return false;
+	}
+	const auto* Mode = static_cast<const FLeeCheckpointPlacementMode*>(GLevelEditorModeTools().GetActiveMode(Id));
+	return Mode && Mode->PlacementKind == Kind;
 }
 
 void FLeeCheckpointPlacementMode::Stop()
@@ -42,12 +54,17 @@ bool FLeeCheckpointPlacementMode::HandleClick(FEditorViewportClient* Client, HHi
 	if (Click.GetEvent() == IE_Released && EditingWorld.IsValid() && EditingWorld.Get() == Client->GetWorld())
 	{
 		FText Result;
-		ALeeClimbCheckpoint* Point = LeeCheckpointEditor::Place(*EditingWorld.Get(), Click.GetOrigin(), Click.GetDirection(), Result);
-		OnPlacement.ExecuteIfBound(Point, Result);
-		if (Point)
+		// 2026.12.11 李奕勋 start
+		// ALeeClimbCheckpoint* Point = LeeCheckpointEditor::Place(*EditingWorld.Get(), Click.GetOrigin(), Click.GetDirection(), Result);
+		AActor* Actor = PlacementKind == LeeCheckpointEditor::EPlacementKind::Checkpoint
+			? LeeCheckpointEditor::Place(*EditingWorld.Get(), Click.GetOrigin(), Click.GetDirection(), Result)
+			: LeeCheckpointEditor::PlaceZone(*EditingWorld.Get(), PlacementKind, Click.GetOrigin(), Click.GetDirection(), Result);
+		OnPlacement.ExecuteIfBound(Actor, Result);
+		if (Actor)
 		{
 			RequestDeletion();
 		}
+		// 2026.12.11 李奕勋 end
 	}
 	return true;
 }

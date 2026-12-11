@@ -66,6 +66,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Climb|Progress")
 	float GetElapsedClimbSeconds() const;
 
+	// 2026.12.10 李奕勋 start
+	/** @return このゲームモードに割り当てられた音響設定。 */
+	ULeeStageAudioConfig* GetStageAudioConfig() const { return StageAudioConfig.Get(); }
+
+	/** @return このゲームモードに割り当てられた台詞テーブル。 */
+	UDataTable* GetNarrativeTable() const { return NarrativeTable.Get(); }
+	// 2026.12.10 李奕勋 end
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Climb|Progress", Transient)
 	ELeeMatchPhase MatchPhase = ELeeMatchPhase::WaitingToStart;
 

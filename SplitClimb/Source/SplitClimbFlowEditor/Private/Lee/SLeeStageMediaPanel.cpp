@@ -11,6 +11,9 @@
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
+#include "IDetailsView.h"
+#include "Internationalization/TextPackageNamespaceUtil.h"
 #include "IStructureDetailsView.h"
 #include "Lee/Actor/LeeClimbCheckpoint.h"
 #include "Lee/GameFramework/LeeClimbGameMode.h"
@@ -27,6 +30,7 @@
 #include "UObject/UnrealType.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SComboButton.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSplitter.h"
@@ -211,6 +215,23 @@ const FLeeVoiceSubtitleRow* FindLine(const UDataTable& Table, FName Name)
 	return Table.FindRow<FLeeVoiceSubtitleRow>(Name, TEXT("LeeStageMedia"), false);
 }
 
+/** @brief 空白の字幕を飛ばし、一覧用に最初の本文を一行で返す。 */
+FText SubtitleExcerpt(const FLeeVoiceSubtitleRow& Line)
+{
+	for (const FLeeSubtitleSegment& Segment : Line.Subtitles)
+	{
+		FString Body = Segment.SubtitleText.ToString().TrimStartAndEnd();
+		if (!Body.IsEmpty())
+		{
+			Body.ReplaceInline(TEXT("\r\n"), TEXT(" "));
+			Body.ReplaceInline(TEXT("\r"), TEXT(" "));
+			Body.ReplaceInline(TEXT("\n"), TEXT(" "));
+			return Text(Body);
+		}
+	}
+	return Text(TEXT("暂无字幕"));
+}
+
 TArray<FName> SortedLines(const UDataTable& Table)
 {
 	TArray<FName> Names = Table.GetRowNames();
@@ -276,7 +297,10 @@ private:
 	TSharedPtr<IStructureDetailsView> Details;
 	TSharedPtr<FStructOnScope> Draft;
 	TWeakObjectPtr<UDataTable> Observed;
+	TWeakPtr<STextBlock> SelectedExcerpt;
 	bool bUpdatingDetails = false;
+	bool bCommittingSubtitle = false;
+	bool bFocusNewSubtitle = false;
 	float LinesOffset = 0;
 	double PreviewStart = 0;
 	TArray<FLeeSubtitleSegment> PreviewSegments;
@@ -289,6 +313,8 @@ private:
 		LinesOffset = 0;
 		DraftName = NAME_None;
 		Draft.Reset();
+		SelectedExcerpt.Reset();
+		bFocusNewSubtitle = false;
 		Details->SetStructureData(nullptr);
 		if (UDataTable* Old = Observed.Get()) Old->OnDataTableChanged().RemoveAll(this);
 		Observed.Reset();
@@ -301,7 +327,10 @@ private:
 			Table->GetRowStruct()->IsChildOf(FLeeVoiceSubtitleRow::StaticStruct()) ? Table : nullptr;
 	}
 
-	void OnTableChanged() { bRefresh = true; }
+	// 2026.12.11 李奕勋 startーーーーーーーーーーーーーーーーーーーーーーーーーーー
+	// void OnTableChanged() { bRefresh = true; }
+	void OnTableChanged() { bRefresh |= !bCommittingSubtitle; }
+	// 2026.12.11 李奕勋 endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
 	void SetDraft(const UDataTable& Table, const FLeeVoiceSubtitleRow* Line)
 	{
@@ -369,6 +398,104 @@ private:
 			Table->AddRow(Name, NewData.GetStructMemory(), Table->GetRowStruct());
 		});
 		Select(Name);
+		bFocusNewSubtitle = true;
+	}
+
+	/** @brief 編集中の行と字幕を確認し、本文だけを Undo 可能な変更として記録する。 */
+	void CommitSubtitle(const FText& Value, ETextCommit::Type CommitType, int32 Index,
+		TWeakPtr<FStructOnScope> BoundDraft)
+	{
+		UDataTable* Table = CurrentTable();
+		if (CommitType == ETextCommit::OnCleared || bRefresh || !Table || !Draft || BoundDraft.Pin() != Draft)
+		{
+			return;
+		}
+		FLeeVoiceSubtitleRow* Line = Table->FindRow<FLeeVoiceSubtitleRow>(Selected, TEXT("LeeStageMedia"), false);
+		if (!Line || (!Line->Subtitles.IsValidIndex(Index) && !(Index == 0 && Line->Subtitles.IsEmpty())))
+		{
+			return;
+		}
+		const bool bAddFirstSegment = Line->Subtitles.IsEmpty();
+		const FText Previous = bAddFirstSegment ? FText::GetEmpty() : Line->Subtitles[Index].SubtitleText;
+		const FString* PreviousSource = FTextInspector::GetSourceString(Previous);
+		const FString Source = Value.ToString();
+		if (Previous.IsFromStringTable() || Source == (PreviousSource ? *PreviousSource : Previous.ToString()))
+		{
+			return;
+		}
+
+		TGuardValue<bool> Guard(bCommittingSubtitle, true);
+		ChangeTable(*Table, TEXT("编辑字幕正文"), ETableChange::RowData, [&]
+		{
+			auto& DraftSubtitles = reinterpret_cast<FLeeVoiceSubtitleRow*>(Draft->GetStructMemory())->Subtitles;
+			if (bAddFirstSegment)
+			{
+				Line->Subtitles.AddDefaulted();
+				DraftSubtitles.AddDefaulted();
+			}
+			FText& Subtitle = Line->Subtitles[Index].SubtitleText;
+			if (Previous.IsCultureInvariant() || Source.IsEmpty())
+			{
+				Subtitle = Source.IsEmpty() ? FText::GetEmpty() : FText::AsCultureInvariant(Source);
+			}
+			else
+			{
+				FString Namespace;
+				FString Key;
+				TextNamespaceUtil::GetTextIdForEdit(Table->GetOutermost(), TextNamespaceUtil::ETextEditAction::SourceString,
+					PreviousSource ? *PreviousSource : FString(), FTextInspector::GetNamespace(Previous).Get(FString()),
+					FTextInspector::GetKey(Previous).Get(FString()), Namespace, Key);
+				Subtitle = FText::ChangeKey(Namespace, Key, Value);
+			}
+			DraftSubtitles[Index].SubtitleText = Subtitle;
+		});
+		if (bAddFirstSegment)
+		{
+			Details->GetDetailsView()->RequestForceRefresh();
+		}
+		if (const TSharedPtr<STextBlock> Excerpt = SelectedExcerpt.Pin())
+		{
+			Excerpt->SetText(SubtitleExcerpt(*Line));
+		}
+	}
+
+	TSharedRef<SWidget> BuildSubtitleEditors(const FLeeVoiceSubtitleRow& Line)
+	{
+		const TSharedRef<SScrollBox> Inputs = SNew(SScrollBox);
+		const TWeakPtr<FStructOnScope> BoundDraft = Draft;
+		for (int32 Index = 0; Index < FMath::Max(1, Line.Subtitles.Num()); ++Index)
+		{
+			const FText Subtitle = Line.Subtitles.IsEmpty() ? FText::GetEmpty() : Line.Subtitles[Index].SubtitleText;
+			const bool bFromStringTable = Subtitle.IsFromStringTable();
+			const FString* Source = FTextInspector::GetSourceString(Subtitle);
+			const TSharedRef<SMultiLineEditableTextBox> Input = SNew(SMultiLineEditableTextBox)
+				.Text(!bFromStringTable && Source ? Text(*Source) : Subtitle)
+				.HintText(Text(TEXT("输入字幕正文")))
+				.IsReadOnly(bFromStringTable)
+				.AutoWrapText(true)
+				.ModiferKeyForNewLine(EModifierKey::Shift)
+				.RevertTextOnEscape(true)
+				.OnTextCommitted(this, &SNarrativePage::CommitSubtitle, Index, BoundDraft);
+			Inputs->AddSlot().Padding(0, 0, 4, 3)
+			[
+				Label(FString::Printf(TEXT("字幕 %d"), Index + 1))
+			];
+			Inputs->AddSlot().Padding(0, 0, 4, 6)[SNew(SBox).MinDesiredHeight(42)[Input]];
+			if (Index == 0 && bFocusNewSubtitle)
+			{
+				bFocusNewSubtitle = false;
+				RegisterActiveTimer(0.0f, FWidgetActiveTimerDelegate::CreateLambda(
+					[WeakInput = TWeakPtr<SMultiLineEditableTextBox>(Input)](double, float)
+					{
+						if (const TSharedPtr<SMultiLineEditableTextBox> Field = WeakInput.Pin())
+						{
+							FSlateApplication::Get().SetKeyboardFocus(Field, EFocusCause::SetDirectly);
+						}
+						return EActiveTimerReturnType::Stop;
+					}));
+			}
+		}
+		return Inputs;
 	}
 
 	void RemoveLine()
@@ -456,6 +583,7 @@ TSharedRef<SWidget> SNarrativePage::Build()
 		Selected = NAME_None;
 	}
 	SetDraft(*Table, SelectedLine);
+	SelectedExcerpt.Reset();
 
 	const TSharedRef<SScrollBox> List = SNew(SScrollBox)
 		.OnUserScrolled_Lambda([this](float Offset) { LinesOffset = Offset; });
@@ -485,10 +613,31 @@ TSharedRef<SWidget> SNarrativePage::Build()
 			? FString::FromInt(Line->PlaybackOrder) : TEXT("未设顺序");
 		const FString Caption = FString::Printf(TEXT("%s%s　%s"),
 			bSelected ? TEXT("已选　") : TEXT(""), *Name.ToString(), *Order);
-		List->AddSlot().Padding(12, 1, 3, 1)
-		[
-			Action(Caption, [this, Name] { Select(Name); }, !bSelected)
-		];
+		// 2026.12.11 李奕勋 startーーーーーーーーーーーーーーーーーーーーーーーーーーー
+		// List->AddSlot().Padding(12, 1, 3, 1)[Action(Caption, [this, Name] { Select(Name); }, !bSelected)];
+		const TSharedRef<STextBlock> Excerpt = SNew(STextBlock)
+			.Text(SubtitleExcerpt(*Line)).OverflowPolicy(ETextOverflowPolicy::Ellipsis);
+		const TSharedRef<SButton> Row = SNew(SButton)
+			.OnClicked_Lambda([this, Name]
+			{
+				Select(Name);
+				return FReply::Handled();
+			})
+			[
+				SNew(SVerticalBox).Clipping(EWidgetClipping::ClipToBounds)
+				+ SVerticalBox::Slot().AutoHeight()[Label(Caption)]
+				+ SVerticalBox::Slot().AutoHeight()[Excerpt]
+			];
+		List->AddSlot().Padding(12, 1, 3, 1)[Row];
+		if (bSelected)
+		{
+			SelectedExcerpt = Excerpt;
+			if (bFocusNewSubtitle)
+			{
+				List->ScrollDescendantIntoView(Row);
+			}
+		}
+		// 2026.12.11 李奕勋 endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 	}
 
 	if (Names.IsEmpty())
@@ -531,9 +680,20 @@ TSharedRef<SWidget> SNarrativePage::Build()
 		];
 		Editor->AddSlot().AutoHeight().Padding(3)
 		[
-			Label(TEXT("在 Subtitles 中添加或移除字幕段。拖动数组项调整字幕顺序，每段可设置显示时长。"))
+			// 2026.12.11 李奕勋 startーーーーーーーーーーーーーーーーーーーーーーーーーーー
+			// Label(TEXT("在 Subtitles 中添加或移除字幕段。拖动数组项调整字幕顺序，每段可设置显示时长。"))
+			Label(TEXT("Enter 确认，Shift+Enter 换行。字幕段的增减、排序和时长在下方详情设置。"))
+			// 2026.12.11 李奕勋 endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 		];
-		Editor->AddSlot().FillHeight(1).Padding(3)[Details->GetWidget().ToSharedRef()];
+		// 2026.12.11 李奕勋 startーーーーーーーーーーーーーーーーーーーーーーーーーーー
+		// Editor->AddSlot().FillHeight(1).Padding(3)[Details->GetWidget().ToSharedRef()];
+		Editor->AddSlot().FillHeight(1).Padding(3)
+		[
+			SNew(SSplitter).Orientation(Orient_Vertical)
+			+ SSplitter::Slot().Value(0.52f)[BuildSubtitleEditors(*SelectedLine)]
+			+ SSplitter::Slot().Value(0.48f)[Details->GetWidget().ToSharedRef()]
+		];
+		// 2026.12.11 李奕勋 endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 	}
 	else
 	{

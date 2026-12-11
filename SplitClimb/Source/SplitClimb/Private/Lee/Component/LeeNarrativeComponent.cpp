@@ -3,7 +3,12 @@
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Logging/LogMacros.h"
 #include "Sound/SoundBase.h"
+
+// 2026.12.10 李奕勋 start
+DEFINE_LOG_CATEGORY_STATIC(LogLeeNarrative, Log, All);
+// 2026.12.10 李奕勋 end
 
 namespace
 {
@@ -22,6 +27,9 @@ void ULeeNarrativeComponent::Configure(UDataTable* InTable, float MinIntervalSec
 	NarrativeTable = InTable && InTable->GetRowStruct() == FLeeVoiceSubtitleRow::StaticStruct() ? InTable : nullptr;
 	GlobalMinInterval = FMath::Max(0.0f, MinIntervalSeconds);
 	RowHistory.Reset();
+	// 2026.12.10 李奕勋 start
+	LastStartedRowsByGroup.Reset();
+	// 2026.12.10 李奕勋 end
 	PendingRows.Reset();
 	LastRowName = NAME_None;
 	LastStartTime = 0.0;
@@ -42,45 +50,83 @@ void ULeeNarrativeComponent::Trigger(const FLeeNarrativeEventContext& Context)
 	}
 
 	const double Now = World->GetTimeSeconds();
-	const FName RowName = SelectRow(Context, Now);
+	// 2026.12.10 李奕勋 start
+	// const FName RowName = SelectRow(Context, Now);
+	TOptional<FPlaybackGroup> OrderedGroup;
+	const FName RowName = SelectRow(Context, Now, OrderedGroup);
+	// 2026.12.10 李奕勋 end
 	const FLeeVoiceSubtitleRow* Row = FindRow(RowName);
 	if (!Row)
 	{
 		return;
 	}
 
+	// 2026.12.10 李奕勋 start
+	const bool bGroupPending = OrderedGroup.IsSet() && FindLastPendingIndex(OrderedGroup.GetValue()) != INDEX_NONE;
 	if (bPlayingRow)
 	{
-		if (Row->InterruptPolicy == ELeeVoiceInterruptPolicy::InterruptLowerPriority && Row->Priority > ActivePriority)
+		// if (Row->InterruptPolicy == ELeeVoiceInterruptPolicy::InterruptLowerPriority && Row->Priority > ActivePriority)
+		if (!bGroupPending && Row->InterruptPolicy == ELeeVoiceInterruptPolicy::InterruptLowerPriority && Row->Priority > ActivePriority)
 		{
 			StopPlayback();
-			StartRow(RowName, *Row, Now);
+			// StartRow(RowName, *Row, Now);
+			StartRow(RowName, *Row, Now, OrderedGroup);
 		}
 		else if (Row->InterruptPolicy == ELeeVoiceInterruptPolicy::EnqueueIfBusy)
 		{
-			Enqueue(RowName, Row->Priority);
+			// Enqueue(RowName, Row->Priority);
+			Enqueue(RowName, Row->Priority, OrderedGroup);
 		}
 		return;
 	}
 
-	if (bStageClear || LastRowName.IsNone() || Now - LastStartTime >= GlobalMinInterval)
+	// if (bStageClear || LastRowName.IsNone() || Now - LastStartTime >= GlobalMinInterval)
+	if (!bGroupPending && (bStageClear || LastRowName.IsNone() || Now - LastStartTime >= GlobalMinInterval))
 	{
-		StartRow(RowName, *Row, Now);
+		// StartRow(RowName, *Row, Now);
+		StartRow(RowName, *Row, Now, OrderedGroup);
 	}
 	else if (Row->InterruptPolicy != ELeeVoiceInterruptPolicy::SkipIfBusy)
 	{
-		Enqueue(RowName, Row->Priority);
+		// Enqueue(RowName, Row->Priority);
+		Enqueue(RowName, Row->Priority, OrderedGroup);
 		TryStartPending();
 	}
+	// 2026.12.10 李奕勋 end
 }
 
-FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context, double Now) const
+// 2026.12.10 李奕勋 start
+// FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context, double Now) const
+FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context, double Now,
+	TOptional<FPlaybackGroup>& OutOrderedGroup) const
 {
+	struct FSequenceRow
+	{
+		FName Name;
+		int32 Order;
+	};
+
 	TArray<FName> ExactRows;
 	TArray<FName> GeneralRows;
+	TArray<FSequenceRow> ExactGroup;
+	TArray<FSequenceRow> GeneralGroup;
 	NarrativeTable->ForeachRow<FLeeVoiceSubtitleRow>(TEXT("LeeNarrative"),
-		[this, &Context, Now, &ExactRows, &GeneralRows](const FName& RowName, const FLeeVoiceSubtitleRow& Row)
+		// [this, &Context, Now, &ExactRows, &GeneralRows](const FName& RowName, const FLeeVoiceSubtitleRow& Row)
+		[this, &Context, Now, &ExactRows, &GeneralRows, &ExactGroup, &GeneralGroup]
+		(const FName& RowName, const FLeeVoiceSubtitleRow& Row)
 		{
+			if (Row.TriggerType == Context.TriggerType)
+			{
+				if (Row.TargetId.IsNone())
+				{
+					GeneralGroup.Add({RowName, Row.PlaybackOrder});
+				}
+				else if (Row.TargetId == Context.TargetId)
+				{
+					ExactGroup.Add({RowName, Row.PlaybackOrder});
+				}
+			}
+
 			if (Row.TriggerType != Context.TriggerType || Row.MinFallCount > Context.TotalFallCount || !CanPlayRow(RowName, Row, Now))
 			{
 				return;
@@ -97,12 +143,65 @@ FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context
 		});
 
 	TArray<FName>& Candidates = ExactRows.IsEmpty() ? GeneralRows : ExactRows;
+	TArray<FSequenceRow>& GroupRows = ExactRows.IsEmpty() ? GeneralGroup : ExactGroup;
+	if (!Candidates.IsEmpty() && GroupRows.ContainsByPredicate([](const FSequenceRow& Row) { return Row.Order >= 0; }))
+	{
+		const FPlaybackGroup Group(Context.TriggerType, ExactRows.IsEmpty() ? NAME_None : Context.TargetId);
+		OutOrderedGroup = Group;
+		GroupRows.Sort([](const FSequenceRow& Left, const FSequenceRow& Right)
+		{
+			const bool bLeftOrdered = Left.Order >= 0;
+			const bool bRightOrdered = Right.Order >= 0;
+			if (bLeftOrdered != bRightOrdered)
+			{
+				return bLeftOrdered;
+			}
+			if (bLeftOrdered && Left.Order != Right.Order)
+			{
+				return Left.Order < Right.Order;
+			}
+			return Left.Name.LexicalLess(Right.Name);
+		});
+
+		/** @brief 待機中の行を仮の順序として扱い、再生した行だけを履歴に確定する。 */
+		const int32 LastPendingIndex = FindLastPendingIndex(Group);
+		const FName* LastStarted = LastStartedRowsByGroup.Find(Group);
+		const FName PreviousRow = LastPendingIndex == INDEX_NONE
+			? (LastStarted ? *LastStarted : NAME_None)
+			: PendingRows[LastPendingIndex].Name;
+		const int32 PreviousIndex = GroupRows.IndexOfByPredicate(
+			[PreviousRow](const FSequenceRow& Row) { return Row.Name == PreviousRow; });
+		for (int32 Offset = 1; Offset <= GroupRows.Num(); ++Offset)
+		{
+			const FName Candidate = GroupRows[(PreviousIndex + Offset) % GroupRows.Num()].Name;
+			if (Candidates.Contains(Candidate) && !IsRowPending(Candidate))
+			{
+				return Candidate;
+			}
+		}
+		return NAME_None;
+	}
+
 	if (Candidates.Num() > 1)
 	{
 		Candidates.RemoveSingle(LastRowName);
 	}
 	return Candidates.IsEmpty() ? NAME_None : Candidates[FMath::RandHelper(Candidates.Num())];
 }
+
+bool ULeeNarrativeComponent::IsRowPending(FName RowName) const
+{
+	return PendingRows.ContainsByPredicate([RowName](const FPendingRow& Row) { return Row.Name == RowName; });
+}
+
+int32 ULeeNarrativeComponent::FindLastPendingIndex(const FPlaybackGroup& Group) const
+{
+	return PendingRows.FindLastByPredicate([&Group](const FPendingRow& Row)
+	{
+		return Row.OrderedGroup.IsSet() && Row.OrderedGroup.GetValue() == Group;
+	});
+}
+// 2026.12.10 李奕勋 end
 
 const FLeeVoiceSubtitleRow* ULeeNarrativeComponent::FindRow(FName RowName) const
 {
@@ -123,22 +222,37 @@ bool ULeeNarrativeComponent::CanPlayRow(FName RowName, const FLeeVoiceSubtitleRo
 		&& Now - History->LastStartTime >= Row.CooldownSeconds);
 }
 
-void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority)
+// 2026.12.10 李奕勋 start
+// void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority)
+void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority, const TOptional<FPlaybackGroup>& OrderedGroup)
 {
-	if (PendingRows.ContainsByPredicate([RowName](const FPendingRow& Row) { return Row.Name == RowName; }))
+	// if (PendingRows.ContainsByPredicate([RowName](const FPendingRow& Row) { return Row.Name == RowName; }))
+	if (IsRowPending(RowName))
 	{
 		return;
 	}
 
 	const int32 LowerPriorityIndex = PendingRows.IndexOfByPredicate(
 		[Priority](const FPendingRow& Row) { return Row.Priority < Priority; });
-	if (LowerPriorityIndex != INDEX_NONE)
+	int32 InsertIndex = LowerPriorityIndex == INDEX_NONE ? PendingRows.Num() : LowerPriorityIndex;
+	if (OrderedGroup.IsSet())
 	{
-		PendingRows.Insert(FPendingRow{RowName, Priority}, LowerPriorityIndex);
+		InsertIndex = FMath::Max(InsertIndex, FindLastPendingIndex(OrderedGroup.GetValue()) + 1);
+	}
+	// if (LowerPriorityIndex != INDEX_NONE)
+	if (InsertIndex < PendingRows.Num())
+	{
+		if (PendingRows.Num() >= MaxPendingRows && PendingRows.Last().Priority >= Priority)
+		{
+			return;
+		}
+		// PendingRows.Insert(FPendingRow{RowName, Priority}, LowerPriorityIndex);
+		PendingRows.Insert(FPendingRow{RowName, Priority, OrderedGroup}, InsertIndex);
 	}
 	else if (PendingRows.Num() < MaxPendingRows)
 	{
-		PendingRows.Add({RowName, Priority});
+		// PendingRows.Add({RowName, Priority});
+		PendingRows.Add({RowName, Priority, OrderedGroup});
 	}
 
 	if (PendingRows.Num() > MaxPendingRows)
@@ -146,6 +260,7 @@ void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority)
 		PendingRows.Pop(EAllowShrinking::No);
 	}
 }
+// 2026.12.10 李奕勋 end
 
 void ULeeNarrativeComponent::TryStartPending()
 {
@@ -172,18 +287,27 @@ void ULeeNarrativeComponent::TryStartPending()
 
 	while (!PendingRows.IsEmpty())
 	{
-		const FName RowName = PendingRows[0].Name;
+		// 2026.12.10 李奕勋 start
+		// const FName RowName = PendingRows[0].Name;
+		const FPendingRow Pending = PendingRows[0];
+		const FName RowName = Pending.Name;
 		PendingRows.RemoveAt(0, 1, EAllowShrinking::No);
 		const FLeeVoiceSubtitleRow* Row = FindRow(RowName);
 		if (Row && CanPlayRow(RowName, *Row, Now))
 		{
-			StartRow(RowName, *Row, Now);
+			// StartRow(RowName, *Row, Now);
+			StartRow(RowName, *Row, Now, Pending.OrderedGroup);
 			return;
 		}
+		// 2026.12.10 李奕勋 end
 	}
 }
 
-void ULeeNarrativeComponent::StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now)
+// 2026.12.10 李奕勋 start
+// void ULeeNarrativeComponent::StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now)
+void ULeeNarrativeComponent::StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now,
+	const TOptional<FPlaybackGroup>& OrderedGroup)
+// 2026.12.10 李奕勋 end
 {
 	UWorld* World = GetWorld();
 	if (!World)
@@ -195,6 +319,13 @@ void ULeeNarrativeComponent::StartRow(FName RowName, const FLeeVoiceSubtitleRow&
 	FRowHistory& History = RowHistory.FindOrAdd(RowName);
 	++History.PlayCount;
 	History.LastStartTime = Now;
+	// 2026.12.10 李奕勋 start
+	if (OrderedGroup.IsSet())
+	{
+		LastStartedRowsByGroup.Add(OrderedGroup.GetValue(), RowName);
+	}
+	UE_LOG(LogLeeNarrative, Log, TEXT("Started narrative row %s."), *RowName.ToString());
+	// 2026.12.10 李奕勋 end
 	LastRowName = RowName;
 	LastStartTime = Now;
 	bPlayingRow = true;

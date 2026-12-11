@@ -1,6 +1,7 @@
 #include "Lee/SLeeCheckpointPanel.h"
 
 #include "Components/SceneComponent.h"
+#include "Components/ShapeComponent.h"
 #include "DragAndDrop/DecoratedDragDropOp.h"
 #include "Editor.h"
 #include "Engine/Level.h"
@@ -11,6 +12,8 @@
 #include "IDetailsView.h"
 #include "Lee/Actor/LeeClimbCheckpoint.h"
 #include "Lee/Actor/LeeClimbFallZone.h"
+#include "Lee/Actor/LeeClimbGoalZone.h"
+#include "Lee/Actor/LeeNarrativeTriggerZone.h"
 #include "Lee/GameFramework/LeeClimbGameMode.h"
 #include "Lee/LeeCheckpointEditor.h"
 #include "Lee/LeeCheckpointPlacementMode.h"
@@ -91,10 +94,21 @@ void SLeeCheckpointPanel::Construct(const FArguments&)
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
-				SNew(SButton)
-				.Text(this, &SLeeCheckpointPanel::GetPlacementButtonText)
-				.IsEnabled(this, &SLeeCheckpointPanel::CanEditCurrentMap)
-				.OnClicked(this, &SLeeCheckpointPanel::TogglePlacement)
+				// 2026.12.11 李奕勋 start
+				// SNew(SButton)
+				// .Text(this, &SLeeCheckpointPanel::GetPlacementButtonText)
+				// .IsEnabled(this, &SLeeCheckpointPanel::CanEditCurrentMap)
+				// .OnClicked(this, &SLeeCheckpointPanel::TogglePlacement)
+				MakePlacementButton(EPlacementKind::Checkpoint, LOCTEXT("StartPlacement", "放置检查点"))
+				// 2026.12.11 李奕勋 end
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+			[
+				MakePlacementButton(EPlacementKind::Narrative, LOCTEXT("PlaceNarrative", "放置提示区"))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+			[
+				MakePlacementButton(EPlacementKind::Goal, LOCTEXT("PlaceGoal", "放置终点区"))
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(8, 0)
 			[
@@ -114,7 +128,10 @@ void SLeeCheckpointPanel::Construct(const FArguments&)
 			+ SSplitter::Slot().Value(0.52f)
 			[
 				SNew(SSplitter).Orientation(Orient_Vertical)
-				+ SSplitter::Slot().Value(0.65f)
+				// 2026.12.11 李奕勋 start
+				// + SSplitter::Slot().Value(0.65f)
+				+ SSplitter::Slot().Value(0.44f)
+				// 2026.12.11 李奕勋 end
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight().Padding(8, 5)
@@ -132,7 +149,10 @@ void SLeeCheckpointPanel::Construct(const FArguments&)
 						.OnMouseButtonDoubleClick(this, &SLeeCheckpointPanel::OnRowDoubleClicked)
 					]
 				]
-				+ SSplitter::Slot().Value(0.35f)
+				// 2026.12.11 李奕勋 start
+				// + SSplitter::Slot().Value(0.35f)
+				+ SSplitter::Slot().Value(0.28f)
+				// 2026.12.11 李奕勋 end
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight().Padding(8, 5)
@@ -145,6 +165,23 @@ void SLeeCheckpointPanel::Construct(const FArguments&)
 						.ListItemsSource(&FallZones)
 						.SelectionMode(ESelectionMode::Single)
 						.OnGenerateRow(this, &SLeeCheckpointPanel::MakeFallRow)
+						.OnSelectionChanged(this, &SLeeCheckpointPanel::OnRowSelected)
+						.OnMouseButtonDoubleClick(this, &SLeeCheckpointPanel::OnRowDoubleClicked)
+					]
+				]
+				+ SSplitter::Slot().Value(0.28f)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().Padding(8, 5)
+					[
+						SNew(STextBlock).Text(LOCTEXT("FlowZonesHeading", "提示区与终点区"))
+					]
+					+ SVerticalBox::Slot().FillHeight(1.0f)
+					[
+						SAssignNew(TriggerList, SListView<FActorItem>)
+						.ListItemsSource(&TriggerZones)
+						.SelectionMode(ESelectionMode::Single)
+						.OnGenerateRow(this, &SLeeCheckpointPanel::MakeTriggerRow)
 						.OnSelectionChanged(this, &SLeeCheckpointPanel::OnRowSelected)
 						.OnMouseButtonDoubleClick(this, &SLeeCheckpointPanel::OnRowDoubleClicked)
 					]
@@ -246,6 +283,7 @@ void SLeeCheckpointPanel::RefreshActors()
 {
 	Checkpoints.Reset();
 	FallZones.Reset();
+	TriggerZones.Reset();
 	CheckpointWarnings.Reset();
 	FallWarnings.Reset();
 	Validation = FText::GetEmpty();
@@ -255,6 +293,7 @@ void SLeeCheckpointPanel::RefreshActors()
 		Validation = LOCTEXT("NoMap", "请先打开要编辑的关卡。");
 		CheckpointList->RequestListRefresh();
 		FallList->RequestListRefresh();
+		TriggerList->RequestListRefresh();
 		return;
 	}
 
@@ -322,6 +361,18 @@ void SLeeCheckpointPanel::RefreshActors()
 	{
 		return Left.Get()->GetActorLabel() < Right.Get()->GetActorLabel();
 	});
+	for (TActorIterator<ALeeNarrativeTriggerZone> It(World); It; ++It)
+	{
+		TriggerZones.Add(*It);
+	}
+	for (TActorIterator<ALeeClimbGoalZone> It(World); It; ++It)
+	{
+		TriggerZones.Add(*It);
+	}
+	TriggerZones.Sort([](const FActorItem& Left, const FActorItem& Right)
+	{
+		return Left.Get()->GetActorLabel() < Right.Get()->GetActorLabel();
+	});
 
 	TArray<FText> Summary;
 	if (!Cast<ALeeClimbGameMode>(LeeCheckpointEditor::GetGameMode(*World)))
@@ -340,6 +391,7 @@ void SLeeCheckpointPanel::RefreshActors()
 	Validation = FText::Join(FText::FromString(TEXT("\n")), Summary);
 	CheckpointList->RequestListRefresh();
 	FallList->RequestListRefresh();
+	TriggerList->RequestListRefresh();
 	bRefreshSelection = true;
 }
 
@@ -355,7 +407,11 @@ void SLeeCheckpointPanel::UpdateSelection()
 	const FActorItem Item(Actor);
 	const bool bCheckpoint = Checkpoints.Contains(Item);
 	const bool bFallZone = FallZones.Contains(Item);
-	if (!bCheckpoint && !bFallZone)
+	// 2026.12.11 李奕勋 start
+	// if (!bCheckpoint && !bFallZone)
+	const bool bTriggerZone = TriggerZones.Contains(Item);
+	if (!bCheckpoint && !bFallZone && !bTriggerZone)
+	// 2026.12.11 李奕勋 end
 	{
 		Actor = nullptr;
 		Component = nullptr;
@@ -388,6 +444,18 @@ void SLeeCheckpointPanel::UpdateSelection()
 	{
 		FallList->ClearSelection();
 	}
+	if (bTriggerZone)
+	{
+		TriggerList->SetSelection(Item, ESelectInfo::Direct);
+		if (bActorChanged)
+		{
+			TriggerList->RequestScrollIntoView(Item);
+		}
+	}
+	else
+	{
+		TriggerList->ClearSelection();
+	}
 	if (bActorChanged || bComponentChanged)
 	{
 		Details->SetObject(Component ? static_cast<UObject*>(Component) : Actor);
@@ -397,7 +465,10 @@ void SLeeCheckpointPanel::UpdateSelection()
 void SLeeCheckpointPanel::OnActorListChanged(AActor* Actor)
 {
 	if (Actor && Actor->GetWorld() == LeeCheckpointEditor::GetWorld()
-		&& (Actor->IsA<ALeeClimbCheckpoint>() || Actor->IsA<ALeeClimbFallZone>()))
+		// 2026.12.11 李奕勋 start
+		// && (Actor->IsA<ALeeClimbCheckpoint>() || Actor->IsA<ALeeClimbFallZone>()))
+		&& Actor->IsA<ALeeClimbTriggerVolume>())
+		// 2026.12.11 李奕勋 end
 	{
 		bRefreshActors = true;
 	}
@@ -407,7 +478,10 @@ void SLeeCheckpointPanel::OnPropertyChanged(UObject* Object, FPropertyChangedEve
 {
 	const AActor* Actor = Cast<AActor>(Object);
 	if (Actor && Actor->GetWorld() == LeeCheckpointEditor::GetWorld()
-		&& (Actor->IsA<ALeeClimbCheckpoint>() || Actor->IsA<ALeeClimbFallZone>() || Actor->IsA<AWorldSettings>())
+		// 2026.12.11 李奕勋 start
+		// && (Actor->IsA<ALeeClimbCheckpoint>() || Actor->IsA<ALeeClimbFallZone>() || Actor->IsA<AWorldSettings>())
+		&& (Actor->IsA<ALeeClimbTriggerVolume>() || Actor->IsA<AWorldSettings>())
+		// 2026.12.11 李奕勋 end
 		&& Event.ChangeType != EPropertyChangeType::Interactive)
 	{
 		bRefreshActors = true;
@@ -541,6 +615,40 @@ TSharedRef<ITableRow> SLeeCheckpointPanel::MakeFallRow(FActorItem Item, const TS
 		];
 }
 
+TSharedRef<ITableRow> SLeeCheckpointPanel::MakeTriggerRow(FActorItem Item, const TSharedRef<STableViewBase>& Table)
+{
+	return SNew(STableRow<FActorItem>, Table)
+		.Padding(FMargin(5, 3))
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(STextBlock).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+				.Text_Lambda([Item] { return Item.IsValid() ? FText::FromString(Item->GetActorLabel()) : FText::GetEmpty(); })
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(STextBlock).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+				.Text_Lambda([Item]
+				{
+					const auto* Hint = Cast<ALeeNarrativeTriggerZone>(Item.Get());
+					if (Hint)
+					{
+						return Hint->GetNarrativeTag().IsNone()
+							? LOCTEXT("MissingNarrativeTag", "提示区 · 请填写提示标签")
+							: FText::Format(LOCTEXT("NarrativeZoneRow", "提示区 · {0}"), FText::FromName(Hint->GetNarrativeTag()));
+					}
+					return LOCTEXT("GoalZoneRow", "终点区");
+				})
+				.ColorAndOpacity_Lambda([Item]
+				{
+					const auto* Shape = Item.IsValid() ? Cast<UShapeComponent>(Item->GetRootComponent()) : nullptr;
+					return Shape ? FSlateColor(FLinearColor::FromSRGBColor(Shape->ShapeColor)) : FSlateColor::UseForeground();
+				})
+			]
+		];
+}
+
 TSharedRef<SWidget> SLeeCheckpointPanel::MakeFallTargetMenu()
 {
 	FMenuBuilder Menu(true, nullptr);
@@ -579,6 +687,10 @@ FText SLeeCheckpointPanel::GetFallWarning(FActorItem Item) const
 
 FText SLeeCheckpointPanel::GetStatusText() const
 {
+	if (FLeeCheckpointPlacementMode::IsPlacing(EPlacementKind::Narrative) && PlacementStatus.IsEmpty())
+	{
+		return LOCTEXT("NarrativePlacementPrompt", "在视口点击岩面或平台。按 Esc 取消。");
+	}
 	if (FLeeCheckpointPlacementMode::IsActive())
 	{
 		return PlacementStatus.IsEmpty()
@@ -588,37 +700,55 @@ FText SLeeCheckpointPanel::GetStatusText() const
 	return PlacementStatus.IsEmpty() ? LOCTEXT("SelectPrompt", "选中一行查看详情，双击定位到场景。") : PlacementStatus;
 }
 
-FText SLeeCheckpointPanel::GetPlacementButtonText() const
+// 2026.12.11 李奕勋 start
+// FText SLeeCheckpointPanel::GetPlacementButtonText() const
+// {
+// 	return FLeeCheckpointPlacementMode::IsActive()
+// 		? LOCTEXT("CancelPlacement", "取消放置")
+// 		: LOCTEXT("StartPlacement", "放置检查点");
+// }
+TSharedRef<SWidget> SLeeCheckpointPanel::MakePlacementButton(EPlacementKind Kind, const FText& Label)
 {
-	return FLeeCheckpointPlacementMode::IsActive()
-		? LOCTEXT("CancelPlacement", "取消放置")
-		: LOCTEXT("StartPlacement", "放置检查点");
+	return SNew(SButton)
+		.Text_Lambda([Kind, Label]
+		{
+			return FLeeCheckpointPlacementMode::IsPlacing(Kind) ? LOCTEXT("CancelPlacement", "取消放置") : Label;
+		})
+		.IsEnabled(this, &SLeeCheckpointPanel::CanEditCurrentMap)
+		.OnClicked(this, &SLeeCheckpointPanel::TogglePlacement, Kind);
 }
 
-FReply SLeeCheckpointPanel::TogglePlacement()
+// FReply SLeeCheckpointPanel::TogglePlacement()
+FReply SLeeCheckpointPanel::TogglePlacement(EPlacementKind Kind)
 {
 	PlacementStatus = FText::GetEmpty();
-	if (FLeeCheckpointPlacementMode::IsActive())
+	// if (FLeeCheckpointPlacementMode::IsActive())
+	if (FLeeCheckpointPlacementMode::IsPlacing(Kind))
 	{
 		FLeeCheckpointPlacementMode::Stop();
 	}
 	else if (CanEditCurrentMap())
 	{
-		FLeeCheckpointPlacementMode::Start(*LeeCheckpointEditor::GetWorld(),
+		// FLeeCheckpointPlacementMode::Start(*LeeCheckpointEditor::GetWorld(),
+		FLeeCheckpointPlacementMode::Start(*LeeCheckpointEditor::GetWorld(), Kind,
 			FLeeCheckpointPlacementMode::FOnPlacement::CreateSP(this, &SLeeCheckpointPanel::OnPlaced));
 	}
 	return FReply::Handled();
 }
 
-void SLeeCheckpointPanel::OnPlaced(ALeeClimbCheckpoint* Checkpoint, const FText& Result)
+// void SLeeCheckpointPanel::OnPlaced(ALeeClimbCheckpoint* Checkpoint, const FText& Result)
+void SLeeCheckpointPanel::OnPlaced(AActor* Actor, const FText& Result)
 {
 	PlacementStatus = Result;
-	if (Checkpoint)
+	// if (Checkpoint)
+	if (Actor)
 	{
-		LeeCheckpointEditor::Select(*Checkpoint);
+		// LeeCheckpointEditor::Select(*Checkpoint);
+		LeeCheckpointEditor::Select(*Actor);
 		bRefreshActors = true;
 	}
 }
+// 2026.12.11 李奕勋 end
 
 FReply SLeeCheckpointPanel::FocusActor()
 {
