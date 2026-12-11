@@ -32,8 +32,11 @@ namespace
 ALeeClimbGameMode::ALeeClimbGameMode()
 {
 	DefaultPawnClass = AClimbCharacter::StaticClass();
-	MainHUDClass = ULeeMainHUDWidget::StaticClass();
-	ResultWidgetClass = ULeeResultWidget::StaticClass();
+	// 2026.12.11 李奕勋 start
+	/** @brief HUD とリザルトの Widget Blueprint は GameMode Blueprint の既定値で指定する。 */
+	// MainHUDClass = ULeeMainHUDWidget::StaticClass();
+	// ResultWidgetClass = ULeeResultWidget::StaticClass();
+	// 2026.12.11 李奕勋 end
 	BgmComponent = CreateDefaultSubobject<ULeeBgmComponent>(TEXT("StageBgm"));
 	NarrativeComponent = CreateDefaultSubobject<ULeeNarrativeComponent>(TEXT("StageNarrative"));
 }

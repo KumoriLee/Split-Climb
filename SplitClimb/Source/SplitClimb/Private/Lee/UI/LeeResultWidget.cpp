@@ -1,5 +1,13 @@
 #include "Lee/UI/LeeResultWidget.h"
 
+#include "Components/Button.h"
+#include "Components/TextBlock.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+
+// 2026.12.11 李奕勋 start
+/** @brief 旧レイアウト。表示構成は Widget Blueprint に移行済み。 */
+/*
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -66,6 +74,10 @@ TSharedRef<SWidget> ULeeResultWidget::RebuildWidget()
 	return Super::RebuildWidget();
 }
 
+#undef LOCTEXT_NAMESPACE
+*/
+// 2026.12.11 李奕勋 end
+
 void ULeeResultWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
@@ -93,11 +105,17 @@ void ULeeResultWidget::SetResult(float Seconds, int32 FallCount)
 	ResultFallCount = FMath::Max(FallCount, 0);
 	if (Txt_ResultTime)
 	{
-		Txt_ResultTime->SetText(FText::Format(LOCTEXT("ResultTime", "登攀時間  {0}"), FormatTimeMMSS(ResultSeconds)));
+		// 2026.12.11 李奕勋 start
+		// Txt_ResultTime->SetText(FText::Format(LOCTEXT("ResultTime", "登攀時間  {0}"), FormatTimeMMSS(ResultSeconds)));
+		Txt_ResultTime->SetText(FormatTimeMMSS(ResultSeconds));
+		// 2026.12.11 李奕勋 end
 	}
 	if (Txt_FallCount)
 	{
-		Txt_FallCount->SetText(FText::Format(LOCTEXT("FallCount", "落下回数  {0}"), FText::AsNumber(ResultFallCount)));
+		// 2026.12.11 李奕勋 start
+		// Txt_FallCount->SetText(FText::Format(LOCTEXT("FallCount", "落下回数  {0}"), FText::AsNumber(ResultFallCount)));
+		Txt_FallCount->SetText(FText::AsNumber(ResultFallCount));
+		// 2026.12.11 李奕勋 end
 	}
 }
 
@@ -115,5 +133,3 @@ void ULeeResultWidget::ReturnToTitle()
 		UGameplayStatics::OpenLevelBySoftObjectPtr(this, TitleLevelAsset);
 	}
 }
-
-#undef LOCTEXT_NAMESPACE

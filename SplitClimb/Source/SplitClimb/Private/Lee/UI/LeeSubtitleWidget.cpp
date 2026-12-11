@@ -1,5 +1,10 @@
 #include "Lee/UI/LeeSubtitleWidget.h"
 
+#include "Components/TextBlock.h"
+
+// 2026.12.11 李奕勋 start
+/** @brief 旧レイアウト。表示構成は Widget Blueprint に移行済み。 */
+/*
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
@@ -36,6 +41,8 @@ TSharedRef<SWidget> ULeeSubtitleWidget::RebuildWidget()
 	}
 	return Super::RebuildWidget();
 }
+*/
+// 2026.12.11 李奕勋 end
 
 void ULeeSubtitleWidget::NativeConstruct()
 {

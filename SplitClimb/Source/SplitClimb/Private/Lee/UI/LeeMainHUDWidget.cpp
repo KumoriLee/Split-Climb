@@ -1,5 +1,12 @@
 #include "Lee/UI/LeeMainHUDWidget.h"
 
+#include "Components/TextBlock.h"
+#include "Lee/UI/LeeResultWidget.h"
+#include "Lee/UI/LeeSubtitleWidget.h"
+
+// 2026.12.11 李奕勋 start
+/** @brief 旧レイアウト。表示構成は Widget Blueprint に移行済み。 */
+/*
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
@@ -49,6 +56,10 @@ TSharedRef<SWidget> ULeeMainHUDWidget::RebuildWidget()
 	return Super::RebuildWidget();
 }
 
+#undef LOCTEXT_NAMESPACE
+*/
+// 2026.12.11 李奕勋 end
+
 void ULeeMainHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
@@ -61,7 +72,10 @@ void ULeeMainHUDWidget::SetClimbTime(float Seconds)
 	ClimbTimeSeconds = Seconds;
 	if (Txt_ClimbTime)
 	{
-		Txt_ClimbTime->SetText(FText::Format(LOCTEXT("ClimbClock", "登攀時間  {0}"), ULeeResultWidget::FormatTimeMMSS(Seconds)));
+		// 2026.12.11 李奕勋 start
+		// Txt_ClimbTime->SetText(FText::Format(LOCTEXT("ClimbClock", "登攀時間  {0}"), ULeeResultWidget::FormatTimeMMSS(Seconds)));
+		Txt_ClimbTime->SetText(ULeeResultWidget::FormatTimeMMSS(Seconds));
+		// 2026.12.11 李奕勋 end
 	}
 	BP_OnClimbTimeUpdated(Seconds);
 }
@@ -81,5 +95,3 @@ void ULeeMainHUDWidget::ClearSubtitle()
 		SubtitleWidget->ClearSubtitle();
 	}
 }
-
-#undef LOCTEXT_NAMESPACE

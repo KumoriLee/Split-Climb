@@ -2,7 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
-#include "Templates/SubclassOf.h"
+// 2026.12.11 李奕勋 start
+// #include "Templates/SubclassOf.h"
+// 2026.12.11 李奕勋 end
 #include "LeeMainHUDWidget.generated.h"
 
 class ULeeSubtitleWidget;
@@ -35,22 +37,32 @@ public:
 	void ClearSubtitle();
 
 protected:
-	virtual TSharedRef<SWidget> RebuildWidget() override;
+	// 2026.12.11 李奕勋 start
+	// virtual TSharedRef<SWidget> RebuildWidget() override;
+	// 2026.12.11 李奕勋 end
 	virtual void NativeConstruct() override;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Climb|HUD")
 	void BP_OnClimbTimeUpdated(float Seconds);
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	// 2026.12.11 李奕勋 start
+	// UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Txt_ClimbTime;
+	// 2026.12.11 李奕勋 end
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	// 2026.12.11 李奕勋 start
+	// UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<ULeeSubtitleWidget> SubtitleWidget;
+	// 2026.12.11 李奕勋 end
 
 private:
 	/** @brief 既定レイアウトに挿入する字幕ウィジェットのクラス。 */
-	UPROPERTY(EditDefaultsOnly, Category = "Climb|HUD")
-	TSubclassOf<ULeeSubtitleWidget> SubtitleWidgetClass;
+	// 2026.12.11 李奕勋 start
+	// UPROPERTY(EditDefaultsOnly, Category = "Climb|HUD")
+	// TSubclassOf<ULeeSubtitleWidget> SubtitleWidgetClass;
+	// 2026.12.11 李奕勋 end
 
 	float ClimbTimeSeconds = 0.0f;
 };

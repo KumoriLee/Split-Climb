@@ -26,7 +26,9 @@ public:
 	void ClearSubtitle();
 
 protected:
-	virtual TSharedRef<SWidget> RebuildWidget() override;
+	// 2026.12.11 李奕勋 start
+	// virtual TSharedRef<SWidget> RebuildWidget() override;
+	// 2026.12.11 李奕勋 end
 	virtual void NativeConstruct() override;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Climb|Subtitle")
@@ -37,11 +39,17 @@ protected:
 	void BP_OnSubtitleHidden();
 	virtual void BP_OnSubtitleHidden_Implementation();
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	// 2026.12.11 李奕勋 start
+	// UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Txt_Speaker;
+	// 2026.12.11 李奕勋 end
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	// 2026.12.11 李奕勋 start
+	// UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Txt_Subtitle;
+	// 2026.12.11 李奕勋 end
 
 private:
 	void RefreshText();
