@@ -11,5 +11,8 @@ public class SplitClimbEditorTarget : TargetRules
 		DefaultBuildSettings = BuildSettingsVersion.V8;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_9;
 		ExtraModuleNames.Add("SplitClimb");
+		// 2026.12.10 Lee start
+		ExtraModuleNames.Add("SplitClimbFlowEditor");
+		// 2026.12.10 Lee end
 	}
 }
