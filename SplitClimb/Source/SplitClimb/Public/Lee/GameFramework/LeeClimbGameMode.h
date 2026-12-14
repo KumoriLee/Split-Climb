@@ -86,6 +86,16 @@ public:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Climb|Progress", Transient)
 	int32 TotalFallCount = 0;
 
+	// 2026.12.14 李奕勋 start
+	/** @brief 物理落下のうち、大落下だけを集計する。 */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Climb|Progress")
+	int32 HardFallCount = 0;
+
+	/** @brief 旧ステージの復帰規則を維持するため、新ステージのみ有効にする。 */
+	UPROPERTY(EditDefaultsOnly, Category="Climb|Progress")
+	bool bPhysicalTowerFalls = false;
+	// 2026.12.14 李奕勋 end
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Climb|Progress", Transient)
 	ELeeRespawnOutcome LastRespawnOutcome = ELeeRespawnOutcome::None;
 
@@ -150,6 +160,9 @@ private:
 	FTimerHandle RespawnTimer;
 	FTimerHandle HUDTimer;
 	TOptional<double> ActiveFallStartZ;
+	// 2026.12.14 李奕勋 start
+	void ResolveTowerLanding(ACharacter& Character, double Distance);
+	// 2026.12.14 李奕勋 end
 	double ClimbStartTime = 0.0;
 	float ClearedTime = 0.0f;
 };
