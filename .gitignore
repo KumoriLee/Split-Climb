@@ -3,7 +3,8 @@ Build/
 DerivedDataCache
 Intermediate
 Saved
-Art
+/Art/**/*.blend[0-9]*
+/Art/**/__pycache__/
 .claudeignore
 .vscode
 .vs
