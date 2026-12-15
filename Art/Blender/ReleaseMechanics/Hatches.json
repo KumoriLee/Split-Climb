@@ -1,0 +1,64 @@
+{
+  "meshes": {
+    "SM_HatchLeaf": {
+      "kind": "Decoration",
+      "slots": [
+        "Wood",
+        "Iron",
+        "Oak",
+        "Brass",
+        "Rust",
+        "Steel"
+      ],
+      "size": [
+        150.0,
+        52.93074035644531,
+        8.324999809265137
+      ]
+    },
+    "SM_HatchFrame": {
+      "kind": "Decoration",
+      "slots": [
+        "Wood",
+        "Iron",
+        "Brass",
+        "Rust",
+        "Steel"
+      ],
+      "size": [
+        299.5,
+        412.0,
+        86.0
+      ]
+    },
+    "SM_HatchSideFrame": {
+      "kind": "Decoration",
+      "slots": [
+        "Wood",
+        "Iron",
+        "Brass",
+        "Rust",
+        "Steel"
+      ],
+      "size": [
+        299.5,
+        410.5,
+        86.0
+      ]
+    },
+    "SM_HatchSummitBrace": {
+      "kind": "Decoration",
+      "slots": [
+        "Iron",
+        "Rust",
+        "Steel",
+        "Wood"
+      ],
+      "size": [
+        55.0,
+        212.0,
+        143.84791564941406
+      ]
+    }
+  }
+}
