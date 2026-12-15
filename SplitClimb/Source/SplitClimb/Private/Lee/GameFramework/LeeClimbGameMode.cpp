@@ -323,6 +323,14 @@ void ALeeClimbGameMode::OnCharacterMovementModeChanged(ACharacter* Character, EM
 	{
 		const double FallDistance = ActiveFallStartZ.GetValue() - Character->GetActorLocation().Z;
 		ActiveFallStartZ.Reset();
+		// 2026.12.14 李奕勋 start
+		if (bPhysicalTowerFalls)
+		{
+			/** @brief 空中で掴み直した場合は着地として数えない。 */
+			if (Movement->IsMovingOnGround()) ResolveTowerLanding(*Character, FallDistance);
+			return;
+		}
+		// 2026.12.14 李奕勋 end
 		if ((Movement->IsMovingOnGround() || Movement->MovementMode == MOVE_None) && FallDistance > HardFallNotifyDistanceCm)
 		{
 			UE_LOG(LogLeeClimbGameMode, Log, TEXT("Recovered from a %.1f cm fall without respawning."), FallDistance);
@@ -330,6 +338,44 @@ void ALeeClimbGameMode::OnCharacterMovementModeChanged(ACharacter* Character, EM
 		}
 	}
 }
+
+// 2026.12.14 李奕勋 start
+/** @brief 着地した段の音楽に戻す。最高到達点と既訪問の履歴は保持する。 */
+void ALeeClimbGameMode::ResolveTowerLanding(ACharacter& Character, double Distance)
+{
+	const double Height = Character.GetActorLocation().Z;
+	const int32 Previous = GetOrder(CurrentCheckpoint.Get());
+	ALeeClimbCheckpoint* Landing = nullptr;
+	for (const auto& Visit : VisitedCheckpoints)
+	{
+		ALeeClimbCheckpoint* Point = Visit.Get();
+		if (Point && Point->GetSpawnTransform().GetLocation().Z <= Height + 35.0 && GetOrder(Point) > GetOrder(Landing))
+		{
+			Landing = Point;
+		}
+	}
+	const bool bRollback = GetOrder(Landing) < Previous;
+	if (bRollback)
+	{
+		CurrentCheckpoint = Landing;
+		USoundBase* Track = Landing ? Landing->GetCheckpointBgmOverride() : nullptr;
+		PlayBgm(Track ? Track : (StageAudioConfig ? StageAudioConfig->DefaultStageBgm.Get() : nullptr));
+	}
+	const bool bReturn = Height < 150.0 && (bRollback || Height + Distance >= 690.0);
+	if (Distance > 600.0 || bReturn)
+	{
+		++HardFallCount;
+		TriggerNarrative(ELeeNarrativeTriggerType::HardFallRecovered,
+			Height < 150.0 ? FName(TEXT("TowerBase")) : FName(TEXT("LowerShelf")), Previous);
+	}
+	else if (Distance >= 300.0)
+	{
+		TriggerNarrative(ELeeNarrativeTriggerType::CustomTag, TEXT("MediumFall"), Previous);
+	}
+	UE_LOG(LogLeeClimbGameMode, Log, TEXT("Tower landing Z=%.1f drop=%.1f order=%d->%d hard=%d"),
+		Height, Distance, Previous, GetOrder(CurrentCheckpoint.Get()), HardFallCount);
+}
+// 2026.12.14 李奕勋 end
 
 void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
 {
@@ -358,7 +404,10 @@ void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
 		ResultWidget = CreateWidget<ULeeResultWidget>(PlayerController, ResultWidgetClass);
 		if (ResultWidget)
 		{
-			ResultWidget->SetResult(ClearedTime, TotalFallCount);
+			// 2026.12.14 李奕勋 start
+			// ResultWidget->SetResult(ClearedTime, TotalFallCount);
+			ResultWidget->SetResult(ClearedTime, bPhysicalTowerFalls ? HardFallCount : TotalFallCount);
+			// 2026.12.14 李奕勋 end
 			ResultWidget->AddToViewport(10);
 			PlayerController->bShowMouseCursor = true;
 			FInputModeUIOnly InputMode;
