@@ -293,7 +293,7 @@ void AClimbCharacter::HandleGrabStarted(UHandComponent* Hand)
 
 	// 掴めた場合だけ体の保持へ切り替える
 	if (bGrabbed) {
-		FallSpeed = 0.f;
+		GrabVelocity = FVector::ZeroVector;
 		UpdateMovementMode();
 	}
 
@@ -326,9 +326,9 @@ void AClimbCharacter::UpdateBodyMovement(float DeltaTime)
 {
 	const UClimbSettings* Settings = GetClimbSettings();
 
-	// 掴んでいない間は重力に任せる
+	// 掴んでいない間は速度をリセットする
 	if (!HasGrabbingHand()) {
-		FallSpeed = 0.f;
+		GrabVelocity = FVector::ZeroVector;
 		return;
 	}
 
@@ -352,32 +352,42 @@ void AClimbCharacter::UpdateBodyMovement(float DeltaTime)
 		PullDirection.Normalize();
 	}
 
-	// 引き上げ中は手が重力に抗い、それ以外は重力で落ちる
-	const bool bPullingUp = PullDirection.Z > KINDA_SMALL_NUMBER;
-	if (bPullingUp) {
-		FallSpeed = 0.f;
-	} else {
-		FallSpeed = FMath::Min(FallSpeed + GetGravityAcceleration() * DeltaTime, Settings->MaxFallSpeed);
-	}
+	// スティック操作中は手が体を支え、入力が無ければ重力だけで振り子運動する
+	const bool bPulling = !PullDirection.IsNearlyZero();
 
-	// スティックの引きと重力を合成して体を動かす
-	FVector Delta = PullDirection * Settings->PullSpeed * DeltaTime;
-	Delta.Z -= FallSpeed * DeltaTime;
+	FVector Delta = FVector::ZeroVector;
+	if (bPulling) {
+		// 操作中は運動量を持たず、スティック方向へ動かす
+		GrabVelocity = FVector::ZeroVector;
+		Delta = PullDirection * Settings->PullSpeed * DeltaTime;
+	} else {
+		// 重力を加える
+		GrabVelocity.Z -= GetGravityAcceleration() * DeltaTime;
+
+		// 速度の上限を超えた分を抑える
+		const double Speed = GrabVelocity.Size();
+		if (Speed > Settings->MaxFallSpeed) {
+			GrabVelocity *= Settings->MaxFallSpeed / Speed;
+		}
+
+		// 減衰で揺れを収める
+		GrabVelocity *= FMath::Exp(-Settings->SwingDamping * DeltaTime);
+
+		Delta = GrabVelocity * DeltaTime;
+	}
 
 	FHitResult Hit;
 	if (!Delta.IsNearlyZero()) {
 		AddActorWorldOffset(Delta, true, &Hit, ETeleportType::None);
 
-		// 床に阻まれた場合は落下速度を止める
-		if (Hit.bBlockingHit && Delta.Z < 0.f) {
-			FallSpeed = 0.f;
+		// 床に阻まれた場合は下向きの速度を止める
+		if (Hit.bBlockingHit && GrabVelocity.Z < 0.f) {
+			GrabVelocity.Z = 0.f;
 		}
 	}
 
-	// 掴んだ掌が体を支えた場合は落下速度を止める
-	if (SolveGrabConstraints(Settings->MaxHandBodyDistance)) {
-		FallSpeed = 0.f;
-	}
+	// 掴んだ掌から体が離れすぎないように補正する
+	SolveGrabConstraints(Settings->MaxHandBodyDistance);
 }
 
 bool AClimbCharacter::SolveGrabConstraints(float MaxDistance)
@@ -407,7 +417,15 @@ bool AClimbCharacter::SolveGrabConstraints(float MaxDistance)
 
 			// 腕の長さを超えた分だけ体を掌へ引き戻す
 			if (PlanarDistance > PlanarMax && PlanarDistance > KINDA_SMALL_NUMBER) {
-				AddActorWorldOffset(PlanarOffset / PlanarDistance * (PlanarMax - PlanarDistance), true, nullptr, ETeleportType::None);
+				const FVector OutwardDirection = PlanarOffset / PlanarDistance;
+				AddActorWorldOffset(OutwardDirection * (PlanarMax - PlanarDistance), true, nullptr, ETeleportType::None);
+
+				// 外向きの速度成分を取り除き、掴んだ点を中心とする運動を残す
+				const double OutwardSpeed = FVector::DotProduct(GrabVelocity, OutwardDirection);
+				if (OutwardSpeed > 0.0) {
+					GrabVelocity -= OutwardDirection * OutwardSpeed;
+				}
+
 				bCorrected = true;
 				bSupported = true;
 			}
@@ -430,14 +448,14 @@ void AClimbCharacter::UpdateMovementMode()
 	}
 
 	if (HasGrabbingHand()) {
-		// 掴んでいる間は手動の重力で動かす
+		// 掴んでいる間は手動で動かす
 		Movement->StopMovementImmediately();
 		Movement->SetMovementMode(MOVE_None);
 	} else {
-		// 全ての手を離したら重力で落下させる
+		// 全ての手を離したら速度を引き継いで落下させる
 		Movement->SetMovementMode(MOVE_Falling);
-		Movement->Velocity.Z = -FallSpeed;
-		FallSpeed = 0.f;
+		Movement->Velocity = GrabVelocity;
+		GrabVelocity = FVector::ZeroVector;
 	}
 }
 
@@ -497,6 +515,6 @@ void AClimbCharacter::DrawHandDebug() const
 		const float RightArmDistance = RightHand->IsGrabbing() ? (RightShoulderLocation - RightHand->GetGrabLocation()).Size() : 0.f;
 		GEngine->AddOnScreenDebugMessage(1, 0.f, FColor::Cyan, FString::Printf(TEXT("L Move (%.2f, %.2f) Held %s Grab %s Arm %.0f"), LeftHand->GetMoveInput().X, LeftHand->GetMoveInput().Y, LeftHand->IsGrabHeld() ? TEXT("ON") : TEXT("OFF"), LeftHand->IsGrabbing() ? TEXT("ON") : TEXT("OFF"), LeftArmDistance));
 		GEngine->AddOnScreenDebugMessage(2, 0.f, FColor::Orange, FString::Printf(TEXT("R Move (%.2f, %.2f) Held %s Grab %s Arm %.0f"), RightHand->GetMoveInput().X, RightHand->GetMoveInput().Y, RightHand->IsGrabHeld() ? TEXT("ON") : TEXT("OFF"), RightHand->IsGrabbing() ? TEXT("ON") : TEXT("OFF"), RightArmDistance));
-		GEngine->AddOnScreenDebugMessage(3, 0.f, FColor::White, FString::Printf(TEXT("FallSpeed %.0f"), FallSpeed));
+		GEngine->AddOnScreenDebugMessage(3, 0.f, FColor::White, FString::Printf(TEXT("BodySpeed %.0f"), GrabVelocity.Size()));
 	}
 }

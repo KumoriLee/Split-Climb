@@ -166,6 +166,6 @@ private:
 	// 重力加速度を取得する
 	float GetGravityAcceleration() const;
 
-	// 掴んでいる間の落下速度
-	float FallSpeed = 0.f;
+	// 掴んでいる間の体の速度
+	FVector GrabVelocity = FVector::ZeroVector;
 };

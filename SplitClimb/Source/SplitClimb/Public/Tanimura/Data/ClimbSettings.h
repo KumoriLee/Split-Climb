@@ -62,4 +62,8 @@ public:
 	// 掴んでいる間の落下速度の上限
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fall", meta = (ClampMin = "0.0"))
 	float MaxFallSpeed = 500.f;
+
+	// 振り子運動の減衰量(1秒あたり)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Body", meta = (ClampMin = "0.0"))
+	float SwingDamping = 2.f;
 };
