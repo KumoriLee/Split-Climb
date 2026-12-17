@@ -149,7 +149,19 @@ void ALeeTimedClimbHold::Tick(float DeltaSeconds)
 			}
 		}
 	}
-	if (!Hands.IsEmpty()) State = ELeeRockState::Crumbling;
+	// 2026.12.17 Lee start
+	// if (!Hands.IsEmpty()) State = ELeeRockState::Crumbling;
+	/** @brief 最後の手が離れたフレームで耐久を戻し、後段の共通処理で振動と発光も初期化する。 */
+	if (!Hands.IsEmpty())
+	{
+		State = ELeeRockState::Crumbling;
+	}
+	else if (State == ELeeRockState::Crumbling)
+	{
+		State = ELeeRockState::Intact;
+		DamageRatio = 0.f;
+	}
+	// 2026.12.17 Lee end
 	if (State == ELeeRockState::Crumbling)
 	{
 		DamageRatio = FMath::Min(1.f, DamageRatio + DeltaSeconds * (Hands.Num() >= 2 ? DualMultiplier : 1.f) / FMath::Max(.1f,Lifetime));

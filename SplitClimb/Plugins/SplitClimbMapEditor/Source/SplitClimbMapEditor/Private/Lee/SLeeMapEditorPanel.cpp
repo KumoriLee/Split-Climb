@@ -1,4 +1,7 @@
 #include "Lee/SLeeMapEditorPanel.h"
+// 2026.12.17 Lee start
+#include "Lee/SLeeTowerPanel.h"
+// 2026.12.17 Lee end
 
 #include "Lee/LeeSplitClimbMapEditorModule.h"
 #include "Lee/LeeMapEditorTool.h"
@@ -306,6 +309,11 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 	// 重複した寸法表示・步进・旧岩体ドロップダウン・旧検査 3 モード・独立拾取セクションを整理する。
 	ChildSlot
 	[
+		// 2026.12.17 Lee start
+		SNew(SLeeTowerPanel, Tool)
+		.OnReturnToSurface(this, &SLeeMapEditorPanel::RefreshHoldList)
+		[
+		// 2026.12.17 Lee end
 		SNew(SScrollBox)
 		// 工具有効化＋岩壁素材ウィンドウへのショートカット
 		+ SScrollBox::Slot().Padding(6.0f, 6.0f, 6.0f, 2.0f)
@@ -959,6 +967,9 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 				]
 			]
 		]
+		// 2026.12.17 Lee start
+		]
+		// 2026.12.17 Lee end
 	];
 	// 2026.12.10 Lee end
 

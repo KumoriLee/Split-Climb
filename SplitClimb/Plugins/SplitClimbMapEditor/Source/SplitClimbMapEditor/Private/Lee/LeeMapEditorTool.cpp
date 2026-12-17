@@ -3543,6 +3543,24 @@ bool FLeeMapEditorTool::SurfaceTrace(UWorld* InWorld, const FVector& InStart, co
 //	return InWorld->LineTraceSingleByChannel(OutHit, InStart, InStart + InDir * LEE_TRACE_RANGE, ECC_GameTraceChannel1, Params);
 //}
 
+// 2026.12.17 Lee start
+TOptional<FVector> FLeeMapEditorTool::GetViewportCenterAtX(double PlaneX) const
+{
+	FLevelEditorViewportClient* Client = GCurrentLevelEditingViewportClient;
+	if (!Client || !Client->Viewport || Client->GetWorld() != GetWorldSafe()) return {};
+	const FIntPoint ViewportSize = Client->Viewport->GetSizeXY();
+	FVector Origin, Direction;
+	bool bOrtho = false;
+	if (ViewportSize.X <= 0 || ViewportSize.Y <= 0 ||
+		!ComputeViewportRay(Client, Client->Viewport, ViewportSize.X / 2, ViewportSize.Y / 2, Origin, Direction, bOrtho)
+		|| FMath::IsNearlyZero(Direction.X)) return {};
+	const double Distance = (PlaneX - Origin.X) / Direction.X;
+	const FVector Point = Origin + Distance * Direction;
+	if ((!bOrtho && Distance <= 0) || Point.ContainsNaN() || Point.GetAbsMax() >= HALF_WORLD_MAX) return {};
+	return Point;
+}
+// 2026.12.17 Lee end
+
 bool FLeeMapEditorTool::ComputeViewportRay(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InX, int32 InY,
 	FVector& OutRayStart, FVector& OutRayDir, bool& OutIsOrtho) const
 {
