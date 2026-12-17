@@ -451,6 +451,11 @@ public:
 	/** @brief パネル表示用の状態テキスト（複数行）。 */
 	FString BuildStatusText();
 
+	// 2026.12.17 Lee start
+	/** @brief レベルビュー中央の視線と指定した把持平面の交点を返す。 */
+	TOptional<FVector> GetViewportCenterAtX(double PlaneX) const;
+	// 2026.12.17 Lee end
+
 private:
 	/** @brief 現在編集対象のエディタワールドを取得する。 */
 	UWorld* GetWorldSafe() const;
