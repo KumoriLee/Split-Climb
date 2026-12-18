@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #pragma once
 
 #include "CoreMinimal.h"
@@ -99,15 +100,25 @@ public:
 	static ATargetPoint* FindGripBlockMarker(ULevel* Level, const FGuid& BlockId);
 
 	// 2026.12.09 李奕勋 start
+	/// @param Marker ブロックを識別するマーカー。
+	/// @return 保存された YZ 範囲。手動指定がなければ未設定。
 	/** @brief マーカーに保存した手動範囲を世界 YZ 座標で取得する。 */
 	static TOptional<FBox2D> ReadBlockBounds(const ATargetPoint* Marker);
 
+	/// @param Hold 処理対象のホールド。
+	/// @return 所属先の手動範囲。該当しなければ未設定。
 	/** @brief 抓点の所属区块に手動範囲があれば取得する。 */
 	static TOptional<FBox2D> ReadHoldBlockBounds(const AActor* Hold);
 
+	/// @param Marker ブロックを識別するマーカー。
+	/// @param Bounds ワールド YZ 平面上の手動範囲。未設定なら自動。
 	/** @brief 手動範囲を保存する。未設定の値を渡すと自動範囲へ戻す。 */
 	static void SetBlockBounds(ATargetPoint& Marker, const TOptional<FBox2D>& Bounds);
 
+	/// @param Hold 処理対象のホールド。
+	/// @param OutWorldVertices 三頂点ずつ三角形を表すワールド座標の配列。
+	/// @param OutMessage 処理結果や失敗理由を受け取る文字列。
+	/// @return 岩面の切り出し処理が成功した場合は true。
 	/** @brief 貼附岩面を抓点の盒体だけで裁切し、区块で裁切する前の三角形を取得する。 */
 	static bool ClipAttachedRock(AActor* Hold, TArray<FVector>& OutWorldVertices, FString& OutMessage);
 	// 2026.12.09 李奕勋 end
@@ -145,6 +156,7 @@ public:
 		int32 UpToDateCount = 0;      //!< 変更不要と判断した抓点数
 		TArray<FHoldPlan> Holds;      //!< 書き込み対象の抓点（拒否する抓点を含む）
 
+		/// @return 一件以上の更新が必要なら true。
 		/** @brief レベルへ書き込む抓点が 1 件でもあるか。 */
 		bool NeedsChanges() const;
 	};
@@ -341,3 +353,4 @@ public:
 	 */
 	static UPrimitiveComponent* FindSurface(AActor* Hold);
 };
+// 2026.12.18 李奕勋 end

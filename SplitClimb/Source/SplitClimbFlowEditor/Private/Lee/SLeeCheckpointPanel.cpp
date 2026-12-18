@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/SLeeCheckpointPanel.h"
 
 #include "Components/SceneComponent.h"
@@ -36,6 +37,7 @@
 
 namespace
 {
+	/** @brief 検証で見つかった問題を強調する文字色。 */
 	const FSlateColor WarningColor(FLinearColor(1.0f, 0.68f, 0.25f));
 
 	/** @brief 移動元のアクタを保持するルート並べ替え操作。 */
@@ -44,6 +46,11 @@ namespace
 	public:
 		DRAG_DROP_OPERATOR_TYPE(FCheckpointOrderDrag, FDecoratedDragDropOp)
 
+		/**
+		 * @brief 並べ替えるアクタの弱参照とドラッグ中の表示名を設定する。
+		 * @param Source ドラッグ元のアクタ。
+		 * @return チェックポイント行のドラッグ操作。
+		 */
 		static TSharedRef<FCheckpointOrderDrag> Create(AActor& Source)
 		{
 			const TSharedRef<FCheckpointOrderDrag> Drag = MakeShared<FCheckpointOrderDrag>();
@@ -54,9 +61,15 @@ namespace
 			return Drag;
 		}
 
+		/** @brief ドラッグ開始時に選ばれていた移動元のアクタ。 */
 		TWeakObjectPtr<AActor> Actor;
 	};
 
+	/**
+	 * @brief ルート上の地点を識別できる表示名を組み立てる。
+	 * @param Checkpoint 対象のチェックポイント。
+	 * @return 一覧と復帰先メニューに表示する地点情報。
+	 */
 	FText DescribeCheckpoint(const ALeeClimbCheckpoint& Checkpoint)
 	{
 		const FText Id = Checkpoint.GetCheckpointId().IsNone()
@@ -66,11 +79,17 @@ namespace
 			FText::FromString(Checkpoint.GetActorLabel()), Id, FText::AsNumber(Checkpoint.GetCheckpointOrder()));
 	}
 
+	/**
+	 * @brief 復帰先の指定がない場合の表示を用意する。
+	 * @return 既定の復帰規則を示す文言。
+	 */
 	FText DefaultFallTargetText()
 	{
 		return LOCTEXT("DefaultFallTarget", "当前检查点或起点");
 	}
 
+	/// @brief 行の中央へのドロップを下側への挿入に変換する。
+	/// @param Zone 復帰先を設定する落下領域。
 	/** @return ドロップ位置を行間に限定し、行の中央は行の下とする。 */
 	EItemDropZone ToInsertionZone(EItemDropZone Zone)
 	{
@@ -78,6 +97,7 @@ namespace
 	}
 }
 
+/** @brief 地点と領域の一覧、詳細欄を組み立ててエディタの変更を購読する。 */
 void SLeeCheckpointPanel::Construct(const FArguments&)
 {
 	FDetailsViewArgs DetailsArgs;
@@ -248,6 +268,7 @@ void SLeeCheckpointPanel::Construct(const FArguments&)
 	FEditorDelegates::EndPIE.AddSP(this, &SLeeCheckpointPanel::OnEndPIE);
 }
 
+/** @brief パネルの破棄時に配置操作と変更の購読を終了する。 */
 SLeeCheckpointPanel::~SLeeCheckpointPanel()
 {
 	FLeeCheckpointPlacementMode::Stop();
@@ -264,6 +285,7 @@ SLeeCheckpointPanel::~SLeeCheckpointPanel()
 	FEditorDelegates::EndPIE.RemoveAll(this);
 }
 
+/** @brief 保留中の一覧再取得と選択同期をまとめて処理する。 */
 void SLeeCheckpointPanel::Tick(const FGeometry&, double, float)
 {
 	/** @brief デリゲート処理中に Slate の選択や行を再構築しない。 */
@@ -279,6 +301,7 @@ void SLeeCheckpointPanel::Tick(const FGeometry&, double, float)
 	}
 }
 
+/** @brief 編集中の地点と領域を再収集し、順番や復帰先の問題を検出する。 */
 void SLeeCheckpointPanel::RefreshActors()
 {
 	Checkpoints.Reset();
@@ -395,6 +418,7 @@ void SLeeCheckpointPanel::RefreshActors()
 	bRefreshSelection = true;
 }
 
+/** @brief エディタの選択を一覧と詳細パネルに反映する。 */
 void SLeeCheckpointPanel::UpdateSelection()
 {
 	AActor* Actor = nullptr;
@@ -462,6 +486,7 @@ void SLeeCheckpointPanel::UpdateSelection()
 	}
 }
 
+/** @brief アクタの追加・削除を一覧の再取得に反映する。 */
 void SLeeCheckpointPanel::OnActorListChanged(AActor* Actor)
 {
 	if (Actor && Actor->GetWorld() == LeeCheckpointEditor::GetWorld()
@@ -474,6 +499,7 @@ void SLeeCheckpointPanel::OnActorListChanged(AActor* Actor)
 	}
 }
 
+/** @brief 編集対象のプロパティ変更に応じて表示更新を予約する。 */
 void SLeeCheckpointPanel::OnPropertyChanged(UObject* Object, FPropertyChangedEvent& Event)
 {
 	const AActor* Actor = Cast<AActor>(Object);
@@ -488,11 +514,13 @@ void SLeeCheckpointPanel::OnPropertyChanged(UObject* Object, FPropertyChangedEve
 	}
 }
 
+/** @brief エディタで変更された選択の読み直しを予約する。 */
 void SLeeCheckpointPanel::OnEditorSelectionChanged(UObject*)
 {
 	bRefreshSelection = true;
 }
 
+/** @brief PIE 開始時にレベル編集用の操作を中断する。 */
 void SLeeCheckpointPanel::OnBeginPIE(bool)
 {
 	FLeeCheckpointPlacementMode::Stop();
@@ -500,16 +528,19 @@ void SLeeCheckpointPanel::OnBeginPIE(bool)
 	bRefreshSelection = true;
 }
 
+/** @brief PIE 終了後に編集マップの情報を再取得する。 */
 void SLeeCheckpointPanel::OnEndPIE(bool)
 {
 	bRefreshActors = true;
 }
 
+/** @brief 取り消しや再実行の結果を一覧と選択に反映する。 */
 void SLeeCheckpointPanel::OnUndoRedo()
 {
 	bRefreshActors = true;
 }
 
+/** @brief ユーザーが選んだ行をエディタのアクタ選択と同期する。 */
 void SLeeCheckpointPanel::OnRowSelected(FActorItem Item, ESelectInfo::Type SelectInfo)
 {
 	if (SelectInfo != ESelectInfo::Direct && Item.IsValid())
@@ -519,6 +550,7 @@ void SLeeCheckpointPanel::OnRowSelected(FActorItem Item, ESelectInfo::Type Selec
 	}
 }
 
+/** @brief ダブルクリックした行のアクタへ視点を移す。 */
 void SLeeCheckpointPanel::OnRowDoubleClicked(FActorItem Item)
 {
 	if (Item.IsValid() && GEditor && !GEditor->PlayWorld && Item->GetWorld() == LeeCheckpointEditor::GetWorld())
@@ -528,6 +560,7 @@ void SLeeCheckpointPanel::OnRowDoubleClicked(FActorItem Item)
 	}
 }
 
+/** @brief 通過順の編集とドラッグに対応する地点行を作る。 */
 TSharedRef<ITableRow> SLeeCheckpointPanel::MakeCheckpointRow(FActorItem Item, const TSharedRef<STableViewBase>& Table)
 {
 	const auto GetCheckpoint = [Item] { return Cast<ALeeClimbCheckpoint>(Item.Get()); };
@@ -585,6 +618,7 @@ TSharedRef<ITableRow> SLeeCheckpointPanel::MakeCheckpointRow(FActorItem Item, co
 		];
 }
 
+/** @brief 復帰先と検証結果を表示する落下領域の行を作る。 */
 TSharedRef<ITableRow> SLeeCheckpointPanel::MakeFallRow(FActorItem Item, const TSharedRef<STableViewBase>& Table)
 {
 	return SNew(STableRow<FActorItem>, Table)
@@ -615,6 +649,7 @@ TSharedRef<ITableRow> SLeeCheckpointPanel::MakeFallRow(FActorItem Item, const TS
 		];
 }
 
+/** @brief 台詞タグまたはゴールを識別できる領域の行を作る。 */
 TSharedRef<ITableRow> SLeeCheckpointPanel::MakeTriggerRow(FActorItem Item, const TSharedRef<STableViewBase>& Table)
 {
 	return SNew(STableRow<FActorItem>, Table)
@@ -649,6 +684,7 @@ TSharedRef<ITableRow> SLeeCheckpointPanel::MakeTriggerRow(FActorItem Item, const
 		];
 }
 
+/** @brief 既定の復帰規則とマップ内の候補を選択肢にする。 */
 TSharedRef<SWidget> SLeeCheckpointPanel::MakeFallTargetMenu()
 {
 	FMenuBuilder Menu(true, nullptr);
@@ -668,6 +704,7 @@ TSharedRef<SWidget> SLeeCheckpointPanel::MakeFallTargetMenu()
 	return Menu.MakeWidget();
 }
 
+/** @brief 選択中の落下領域に設定された復帰先を表示用に解決する。 */
 FText SLeeCheckpointPanel::GetFallTargetText() const
 {
 	ALeeClimbFallZone* Zone = Cast<ALeeClimbFallZone>(SelectedActor.Get());
@@ -675,16 +712,19 @@ FText SLeeCheckpointPanel::GetFallTargetText() const
 	return IsValid(Target) ? DescribeCheckpoint(*Target) : DefaultFallTargetText();
 }
 
+/** @brief 指定地点の検証結果を参照する。 */
 FText SLeeCheckpointPanel::GetCheckpointWarning(FActorItem Item) const
 {
 	return CheckpointWarnings.FindRef(Item);
 }
 
+/** @brief 指定した落下領域の検証結果を参照する。 */
 FText SLeeCheckpointPanel::GetFallWarning(FActorItem Item) const
 {
 	return FallWarnings.FindRef(Item);
 }
 
+/** @brief 編集状態に合わせて検証結果や配置結果を選ぶ。 */
 FText SLeeCheckpointPanel::GetStatusText() const
 {
 	if (FLeeCheckpointPlacementMode::IsPlacing(EPlacementKind::Narrative) && PlacementStatus.IsEmpty())
@@ -707,6 +747,7 @@ FText SLeeCheckpointPanel::GetStatusText() const
 // 		? LOCTEXT("CancelPlacement", "取消放置")
 // 		: LOCTEXT("StartPlacement", "放置检查点");
 // }
+/** @brief 対象ごとに配置の開始と取消を切り替えるボタンを作る。 */
 TSharedRef<SWidget> SLeeCheckpointPanel::MakePlacementButton(EPlacementKind Kind, const FText& Label)
 {
 	return SNew(SButton)
@@ -719,6 +760,7 @@ TSharedRef<SWidget> SLeeCheckpointPanel::MakePlacementButton(EPlacementKind Kind
 }
 
 // FReply SLeeCheckpointPanel::TogglePlacement()
+/** @brief 同じ種類なら配置を取り消し、異なる種類なら対象を切り替える。 */
 FReply SLeeCheckpointPanel::TogglePlacement(EPlacementKind Kind)
 {
 	PlacementStatus = FText::GetEmpty();
@@ -737,6 +779,7 @@ FReply SLeeCheckpointPanel::TogglePlacement(EPlacementKind Kind)
 }
 
 // void SLeeCheckpointPanel::OnPlaced(ALeeClimbCheckpoint* Checkpoint, const FText& Result)
+/** @brief 配置結果を表示し、作成したアクタに選択を合わせる。 */
 void SLeeCheckpointPanel::OnPlaced(AActor* Actor, const FText& Result)
 {
 	PlacementStatus = Result;
@@ -750,6 +793,7 @@ void SLeeCheckpointPanel::OnPlaced(AActor* Actor, const FText& Result)
 }
 // 2026.12.11 李奕勋 end
 
+/** @brief ビューを選択中のアクタに合わせる。 */
 FReply SLeeCheckpointPanel::FocusActor()
 {
 	if (AActor* Actor = SelectedActor.Get(); Actor && GEditor && !GEditor->PlayWorld && Actor->GetWorld() == LeeCheckpointEditor::GetWorld())
@@ -759,6 +803,7 @@ FReply SLeeCheckpointPanel::FocusActor()
 	return FReply::Handled();
 }
 
+/** @brief 復帰基準または判定箱を詳細編集の対象にする。 */
 FReply SLeeCheckpointPanel::SelectComponent(bool bSpawnPoint)
 {
 	if (AActor* Actor = SelectedActor.Get())
@@ -775,6 +820,7 @@ FReply SLeeCheckpointPanel::SelectComponent(bool bSpawnPoint)
 	return FReply::Handled();
 }
 
+/** @brief 編集可能なチェックポイント行から並べ替えを開始する。 */
 FReply SLeeCheckpointPanel::StartRowDrag(const FGeometry&, const FPointerEvent&, FActorItem Item)
 {
 	if (LeeCheckpointEditor::CanEdit(Item.Get()))
@@ -784,6 +830,7 @@ FReply SLeeCheckpointPanel::StartRowDrag(const FGeometry&, const FPointerEvent&,
 	return FReply::Unhandled();
 }
 
+/** @brief 同じ行や更新待ちの一覧へのドロップを拒否する。 */
 TOptional<EItemDropZone> SLeeCheckpointPanel::CanAcceptRowDrop(const FDragDropEvent& Event, EItemDropZone Zone, FActorItem Target) const
 {
 	const TSharedPtr<FCheckpointOrderDrag> Drag = Event.GetOperationAs<FCheckpointOrderDrag>();
@@ -795,6 +842,7 @@ TOptional<EItemDropZone> SLeeCheckpointPanel::CanAcceptRowDrop(const FDragDropEv
 	return ToInsertionZone(Zone);
 }
 
+/** @brief 変更対象すべての編集可否を確認し、並べ替えを一つの履歴に記録する。 */
 FReply SLeeCheckpointPanel::AcceptRowDrop(const FDragDropEvent& Event, EItemDropZone Zone, FActorItem Target)
 {
 	if (!CanAcceptRowDrop(Event, Zone, Target).IsSet())
@@ -812,6 +860,7 @@ FReply SLeeCheckpointPanel::AcceptRowDrop(const FDragDropEvent& Event, EItemDrop
 	}
 
 	/** @brief 変更される行を先に確認し、ロックされたレベルへの部分適用を防ぐ。 */
+	/** @brief 途中にロックされた地点がある場合に一部だけ採番されないよう、書き込み前に全件を確認する。 */
 	TArray<ALeeClimbCheckpoint*> ChangedPoints;
 	TArray<int32> ChangedOrders;
 	for (int32 Index = 0; Index < Ordered.Num(); ++Index)
@@ -841,6 +890,7 @@ FReply SLeeCheckpointPanel::AcceptRowDrop(const FDragDropEvent& Event, EItemDrop
 	return FReply::Handled();
 }
 
+/** @brief 取消や負値を除外して変更された通過順を確定する。 */
 void SLeeCheckpointPanel::CommitOrder(int32 Order, ETextCommit::Type CommitType, FActorItem Item)
 {
 	ALeeClimbCheckpoint* Checkpoint = Cast<ALeeClimbCheckpoint>(Item.Get());
@@ -855,6 +905,7 @@ void SLeeCheckpointPanel::CommitOrder(int32 Order, ETextCommit::Type CommitType,
 	bRefreshActors = true;
 }
 
+/** @brief 参照先が現在の一覧に存在することを確認して復帰先を更新する。 */
 void SLeeCheckpointPanel::BindFallTarget(TWeakObjectPtr<ALeeClimbCheckpoint> Target)
 {
 	ALeeClimbFallZone* Zone = Cast<ALeeClimbFallZone>(SelectedActor.Get());
@@ -872,6 +923,7 @@ void SLeeCheckpointPanel::BindFallTarget(TWeakObjectPtr<ALeeClimbCheckpoint> Tar
 	FallTargetButton->SetIsOpen(false);
 }
 
+/** @brief 現在のマップで配置操作が可能か確認する。 */
 bool SLeeCheckpointPanel::CanEditCurrentMap() const
 {
 	UWorld* World = LeeCheckpointEditor::GetWorld();
@@ -879,19 +931,23 @@ bool SLeeCheckpointPanel::CanEditCurrentMap() const
 		&& !FLevelUtils::IsLevelLocked(World->GetCurrentLevel());
 }
 
+/** @brief 選択中のアクタが変更可能か確認する。 */
 bool SLeeCheckpointPanel::CanEditSelection() const
 {
 	return LeeCheckpointEditor::CanEdit(SelectedActor.Get());
 }
 
+/** @brief 復帰位置の編集操作を表示できるか判定する。 */
 bool SLeeCheckpointPanel::HasCheckpointSelected() const
 {
 	return SelectedActor.IsValid() && SelectedActor->IsA<ALeeClimbCheckpoint>();
 }
 
+/** @brief 復帰先の指定操作を表示できるか判定する。 */
 bool SLeeCheckpointPanel::HasFallZoneSelected() const
 {
 	return SelectedActor.IsValid() && SelectedActor->IsA<ALeeClimbFallZone>();
 }
 
 #undef LOCTEXT_NAMESPACE
+// 2026.12.18 李奕勋 end

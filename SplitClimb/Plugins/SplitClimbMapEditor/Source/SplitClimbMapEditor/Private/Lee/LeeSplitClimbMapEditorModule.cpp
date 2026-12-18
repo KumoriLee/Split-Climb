@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/LeeSplitClimbMapEditorModule.h"
 
 #include "Lee/LeeMapEditorMode.h"
@@ -51,6 +52,7 @@ IMPLEMENT_MODULE(FLeeSplitClimbMapEditorModule, SplitClimbMapEditor)
 namespace
 {
 	// 2026.12.05 李奕勋 start
+	/** @brief 通常の編集モードと併用する平面表示モードの識別子。 */
 	const FEditorModeID GripPlaneOverlayModeID(TEXT("EM_LeeSplitClimbGripPlaneOverlay"));
 
 	/** @brief 選択や配置の操作を受け取らず、編集ビューポートに抓握平面だけを描く。 */
@@ -74,15 +76,38 @@ namespace
 	class FLeeGripPlaneOverlayMode final : public FEdMode
 	{
 	public:
+		/**
+		 * @brief 他の編集モードと平面の重ね描きを併用できるようにする。
+		 * @return 相手のモードによらず true。
+		 */
 		bool IsCompatibleWith(FEditorModeID) const override { return true; }
+		/**
+		 * @brief 重ね描き専用モードでは変換ギズモを要求しない。
+		 * @return 常に false。
+		 */
 		bool UsesTransformWidget() const override { return false; }
+		/**
+		 * @brief 標準の変換操作は他のモードに任せる。
+		 * @return 変換の種類によらず false。
+		 */
 		bool UsesTransformWidget(UE::Widget::EWidgetMode) const override { return false; }
 
+		/**
+		 * @brief ブロックのハンドル操作と標準ドラッグの競合を判定する。
+		 * @return ブロックのドラッグ中だけ true。
+		 */
 		bool DisallowMouseDeltaTracking() const override
 		{
 			return GetLeeSplitClimbMapEditorTool()->IsDraggingGripBlockViewport();
 		}
 
+		/**
+		 * @brief ハンドルを離した直後の余分なクリックを一度だけ消費する。
+		 * @param InViewportClient 操作対象のビューポートクライアント。
+		 * @param InHitProxy クリック位置に描画された対象の識別情報。
+		 * @param InClick クリック位置、ボタンと修飾キーの状態。
+		 * @return クリックを処理した場合は true。
+		 */
 		bool HandleClick(FEditorViewportClient* InViewportClient, HHitProxy* InHitProxy, const FViewportClick& InClick) override
 		{
 			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
@@ -94,6 +119,14 @@ namespace
 			return FEdMode::HandleClick(InViewportClient, InHitProxy, InClick);
 		}
 
+		/**
+		 * @brief 専用配置モードが無効な時だけブロックのキー操作を引き受ける。
+		 * @param InViewportClient 操作対象のビューポートクライアント。
+		 * @param InViewport 対象のビューポート。
+		 * @param InKey 入力されたキーまたはボタン。
+		 * @param InEvent 押下や解放などの入力種別。
+		 * @return 入力を処理した場合は true。
+		 */
 		bool InputKey(FEditorViewportClient* InViewportClient, FViewport* InViewport, FKey InKey, EInputEvent InEvent) override
 		{
 			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
@@ -105,6 +138,14 @@ namespace
 			return FEdMode::InputKey(InViewportClient, InViewport, InKey, InEvent);
 		}
 
+		/**
+		 * @brief 専用モードと二重更新しないようマウス移動をブロック操作に渡す。
+		 * @param InViewportClient 操作対象のビューポートクライアント。
+		 * @param InViewport 対象のビューポート。
+		 * @param InMouseX ビューポート内のマウス X 座標（ピクセル）。
+		 * @param InMouseY ビューポート内のマウス Y 座標（ピクセル）。
+		 * @return 移動を処理した場合は true。
+		 */
 		bool MouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY) override
 		{
 			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
@@ -115,6 +156,14 @@ namespace
 			return FEdMode::MouseMove(InViewportClient, InViewport, InMouseX, InMouseY);
 		}
 
+		/**
+		 * @brief マウス捕捉中も専用モード外でのブロック調整を続ける。
+		 * @param InViewportClient 操作対象のビューポートクライアント。
+		 * @param InViewport 対象のビューポート。
+		 * @param InMouseX ビューポート内のマウス X 座標（ピクセル）。
+		 * @param InMouseY ビューポート内のマウス Y 座標（ピクセル）。
+		 * @return 移動を処理した場合は true。
+		 */
 		bool CapturedMouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY) override
 		{
 			TSharedRef<FLeeMapEditorTool> Tool = GetLeeSplitClimbMapEditorTool();
@@ -125,6 +174,10 @@ namespace
 			return FEdMode::CapturedMouseMove(InViewportClient, InViewport, InMouseX, InMouseY);
 		}
 
+		/**
+		 * @brief 登攀面とブロックの操作ハンドルをビューポートに重ねる。
+		 * @param PDI ワールド空間の図形を描くインターフェース。
+		 */
 		void Render(const FSceneView*, FViewport*, FPrimitiveDrawInterface* PDI) override
 		{
 			if (!PDI)
@@ -139,6 +192,13 @@ namespace
 			Tool->RenderGripBlockHandles(PDI);
 		}
 
+		/**
+		 * @brief 平面とブロックの画面表示をツールに委ねる。
+		 * @param InViewportClient 操作対象のビューポートクライアント。
+		 * @param InViewport 対象のビューポート。
+		 * @param InView 描画に使用するシーンビュー。
+		 * @param Canvas 画面上に文字や補助線を描くキャンバス。
+		 */
 		void DrawHUD(FEditorViewportClient* InViewportClient, FViewport* InViewport, const FSceneView* InView, FCanvas* Canvas) override
 		{
 			FEdMode::DrawHUD(InViewportClient, InViewport, InView, Canvas);
@@ -209,11 +269,13 @@ namespace
 	// 2026.11.25 Lee end
 }
 
+/** @brief モジュールを読み込んでパネルとモードが共有するツールを返す。 */
 TSharedRef<FLeeMapEditorTool> GetLeeSplitClimbMapEditorTool()
 {
 	return FModuleManager::LoadModuleChecked<FLeeSplitClimbMapEditorModule>(TEXT("SplitClimbMapEditor")).GetTool();
 }
 
+/** @brief モード、タブ、配置カテゴリと各種通知の購読を登録する。 */
 void FLeeSplitClimbMapEditorModule::StartupModule()
 {
 	UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("StartupModule: SplitClimbMapEditor を起動します"));
@@ -307,6 +369,7 @@ void FLeeSplitClimbMapEditorModule::StartupModule()
 	// 2026.11.19 Lee end
 }
 
+/** @brief 登録したエディタ機能と通知を解除して共有ツールを解放する。 */
 void FLeeSplitClimbMapEditorModule::ShutdownModule()
 {
 	UE_LOG(LogLeeSplitClimbMapEditor, Log, TEXT("ShutdownModule: SplitClimbMapEditor を終了します"));
@@ -356,11 +419,13 @@ void FLeeSplitClimbMapEditorModule::ShutdownModule()
 	ToolInstance.Reset();
 }
 
+/** @brief モジュールが保持するツールを呼び出し元と共有する。 */
 TSharedRef<FLeeMapEditorTool> FLeeSplitClimbMapEditorModule::GetTool() const
 {
 	return ToolInstance.ToSharedRef();
 }
 
+/** @brief 共有ツールに接続した編集パネルをタブに格納する。 */
 TSharedRef<SDockTab> FLeeSplitClimbMapEditorModule::SpawnPanelTab(const FSpawnTabArgs& InSpawnArgs)
 {
 	return SNew(SDockTab)
@@ -370,11 +435,13 @@ TSharedRef<SDockTab> FLeeSplitClimbMapEditorModule::SpawnPanelTab(const FSpawnTa
 		];
 }
 
+/** @brief 配置パネルのタブを開くか前面に出す。 */
 void FLeeSplitClimbMapEditorModule::OpenPanelTab()
 {
 	FGlobalTabmanager::Get()->TryInvokeTab(LeeMapEditor::TabID);
 }
 
+/** @brief レベルエディタに配置ツールへの入口を追加する。 */
 void FLeeSplitClimbMapEditorModule::RegisterMenus()
 {
 	FToolMenuOwnerScoped OwnerScoped(this);
@@ -405,6 +472,7 @@ void FLeeSplitClimbMapEditorModule::RegisterMenus()
 	// 2026.11.19 Lee end
 }
 
+/** @brief 分類別にメッシュを列挙して標準の配置パネルに登録する。 */
 void FLeeSplitClimbMapEditorModule::RegisterNativePlacement()
 {
 	// 2026.12.11 Lee start
@@ -486,12 +554,18 @@ void FLeeSplitClimbMapEditorModule::RegisterNativePlacement()
 	//}
 	//// 2026.12.10 Lee end
 
+	/** @brief メッシュ分類を標準の配置カテゴリへ対応付けるための登録情報。 */
 	struct FKindCategorySpec
 	{
+		/** @brief このカテゴリに並べるメッシュの分類。 */
 		LeeMeshKind::EKind Kind;
+		/** @brief 登録と解除に用いるカテゴリの識別名。 */
 		FName Handle;
+		/** @brief 配置パネルに表示する名称。 */
 		FText DisplayName;
+		/** @brief 配置カテゴリを識別する固有の文字列。 */
 		FString Tag;
+		/** @brief 配置パネル内のカテゴリの表示順。 */
 		int32 SortOrder;
 	};
 
@@ -551,6 +625,7 @@ void FLeeSplitClimbMapEditorModule::RegisterNativePlacement()
 	// 2026.11.19 Lee end
 }
 
+/** @brief 登録済みの配置項目とカテゴリを取り除く。 */
 void FLeeSplitClimbMapEditorModule::UnregisterNativePlacement()
 {
 	// 2026.12.11 Lee start
@@ -588,6 +663,7 @@ void FLeeSplitClimbMapEditorModule::UnregisterNativePlacement()
 	PlacementCategoryHandle = NAME_None;
 }
 
+/** @brief 分類マッピングの変更を標準の配置一覧に反映する。 */
 void FLeeSplitClimbMapEditorModule::RefreshNativePlacement()
 {
 	if (!GEditor || IsEngineExitRequested())
@@ -961,3 +1037,4 @@ namespace
 		FConsoleCommandDelegate::CreateStatic(LeeBakeClimbSurfacesCommand));
 }
 // 2026.12.01 李奕勋 end
+// 2026.12.18 李奕勋 end

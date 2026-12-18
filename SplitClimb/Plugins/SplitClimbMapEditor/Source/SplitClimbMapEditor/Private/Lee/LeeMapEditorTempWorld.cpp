@@ -1,4 +1,5 @@
 ﻿#include "Lee/LeeMapEditorTempWorld.h"
+// 2026.12.18 李奕勋 start
 
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -20,9 +21,11 @@ FLeeMapEditorTempWorldScope::~FLeeMapEditorTempWorldScope()
 	{
 		if (GEngine)
 		{
+			/** @brief ワールドを回収対象にする前にエンジン側のコンテキストを取り除く。 */
 			GEngine->DestroyWorldContext(World);
 		}
 		World->MarkAsGarbage();
 		World = nullptr;
 	}
 }
+// 2026.12.18 李奕勋 end

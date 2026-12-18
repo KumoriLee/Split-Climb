@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/Component/LeeExoBeaconComponent.h"
 
 #include "Components/SkeletalMeshComponent.h"
@@ -5,12 +6,14 @@
 #include "Tanimura/Actor/ClimbCharacter.h"
 #include "Tanimura/Component/HandComponent.h"
 
+/** @brief 左右の発光表示を更新できるようにする。 */
 ULeeExoBeaconComponent::ULeeExoBeaconComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.TickGroup = TG_PostPhysics;
 }
 
+/** @brief 左右の発光用スロットを探し、使用できる側だけ動的マテリアルを作る。 */
 void ULeeExoBeaconComponent::BeginPlay()
 {
 	Super::BeginPlay();
@@ -41,6 +44,7 @@ void ULeeExoBeaconComponent::BeginPlay()
 	UpdateSignal(Character->GetRightHand(), RightMaterial, RightSignal);
 }
 
+/** @brief 左右の手の掴み状態と表示済みの信号を比較する。 */
 void ULeeExoBeaconComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -52,6 +56,7 @@ void ULeeExoBeaconComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	}
 }
 
+/** @brief 状態が変わった手だけ発光色と点滅速度を書き換える。 */
 void ULeeExoBeaconComponent::UpdateSignal(const UHandComponent* Hand, UMaterialInstanceDynamic* Material, ESignal& Previous)
 {
 	if (!IsValid(Hand) || !IsValid(Material))
@@ -72,6 +77,7 @@ void ULeeExoBeaconComponent::UpdateSignal(const UHandComponent* Hand, UMaterialI
 	Previous = Signal;
 }
 
+/** @brief 動的マテリアルへの参照と左右の信号履歴をクリアする。 */
 void ULeeExoBeaconComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	LeftMaterial = nullptr;
@@ -79,3 +85,4 @@ void ULeeExoBeaconComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	LeftSignal = RightSignal = ESignal::Unset;
 	Super::EndPlay(EndPlayReason);
 }
+// 2026.12.18 李奕勋 end

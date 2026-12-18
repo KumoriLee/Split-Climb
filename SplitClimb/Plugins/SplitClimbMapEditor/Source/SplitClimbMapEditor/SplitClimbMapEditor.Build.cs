@@ -1,10 +1,16 @@
 ﻿// SplitClimb マップエディタ用プラグインモジュールのビルド設定。
+// 2026.12.18 李奕勋 start
 // ゲームモジュール（SplitClimb）には依存せず、エディタ専用モジュールとして構成する。
 
 using UnrealBuildTool;
 
+/** @brief マップ編集プラグインのモジュール規則。 */
 public class SplitClimbMapEditor : ModuleRules
 {
+	/**
+	 * @brief マップ編集に必要な公開依存とエディタ内部の依存を分けて登録する。
+	 * @param Target ビルド対象の設定。
+	 */
 	public SplitClimbMapEditor(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
@@ -38,3 +44,4 @@ public class SplitClimbMapEditor : ModuleRules
 		});
 	}
 }
+// 2026.12.18 李奕勋 end

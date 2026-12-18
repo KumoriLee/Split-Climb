@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #pragma once
 
 #include "CoreMinimal.h"
@@ -38,6 +39,7 @@ namespace LeeMeshKind
 	{
 		int32 TotalManaged = 0;        //!< 管理対象の静的メッシュアクタ数
 		int32 SkippedNonManaged = 0;   //!< スキップされた非対象アクタ数（BP_ClimbHold 等）
+		/** @brief 分類と衝突応答は別々に集計するため、各配列の合計はそれぞれ管理対象数に対応する。 */
 		int32 KindCounts[5] = { 0, 0, 0, 0, 0 };    //!< EKind 順の件数
 		int32 CollisionCounts[4] = { 0, 0, 0, 0 };  //!< EPawnCollision 順の件数
 		bool bHasNonDecorNoCollision = false;       //!< 装飾以外で「無衝突」のアクタが含まれるか
@@ -248,3 +250,4 @@ namespace LeeMeshKind
 	 */
 	int32 SelectAllOfKind(UWorld* World, EKind Kind, FString* OutMessage = nullptr);
 }
+// 2026.12.18 李奕勋 end

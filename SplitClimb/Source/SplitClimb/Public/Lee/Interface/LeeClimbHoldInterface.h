@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #pragma once
 
 #include "CoreMinimal.h"
@@ -6,6 +7,7 @@
 
 class UHandComponent;
 
+/** @brief 掴み通知と接触点速度の共通インターフェースをリフレクションに公開する型。 */
 UINTERFACE(BlueprintType)
 class SPLITCLIMB_API ULeeClimbHoldInterface : public UInterface
 {
@@ -26,7 +28,9 @@ public:
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="Climb|Hold")
 	void OnHandReleased(UHandComponent* Hand);
 
+	/// @brief 掴んでいる位置でのホールドの移動速度を求める。
 	/** @param WorldLocation 掴み位置。 @return ワールド空間での速度（cm/s）。 */
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="Climb|Hold")
 	FVector GetHoldLinearVelocity(FVector WorldLocation) const;
 };
+// 2026.12.18 李奕勋 end

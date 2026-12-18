@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/UI/LeeMainHUDWidget.h"
 
 #include "Components/TextBlock.h"
@@ -60,6 +61,7 @@ TSharedRef<SWidget> ULeeMainHUDWidget::RebuildWidget()
 */
 // 2026.12.11 李奕勋 end
 
+/** @brief HUD を入力に干渉しない状態にして保持中の時間を反映する。 */
 void ULeeMainHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
@@ -67,6 +69,7 @@ void ULeeMainHUDWidget::NativeConstruct()
 	SetClimbTime(ClimbTimeSeconds);
 }
 
+/** @brief 経過秒数を保持し、分秒表示とブループリント通知を更新する。 */
 void ULeeMainHUDWidget::SetClimbTime(float Seconds)
 {
 	ClimbTimeSeconds = Seconds;
@@ -80,6 +83,7 @@ void ULeeMainHUDWidget::SetClimbTime(float Seconds)
 	BP_OnClimbTimeUpdated(Seconds);
 }
 
+/** @brief 字幕欄が組み込まれていれば話者と本文を渡す。 */
 void ULeeMainHUDWidget::ShowSubtitle(const FText& SpeakerName, const FText& SubtitleText)
 {
 	if (SubtitleWidget)
@@ -88,6 +92,7 @@ void ULeeMainHUDWidget::ShowSubtitle(const FText& SpeakerName, const FText& Subt
 	}
 }
 
+/** @brief 字幕欄に現在の表示を終了させる。 */
 void ULeeMainHUDWidget::ClearSubtitle()
 {
 	if (SubtitleWidget)
@@ -95,3 +100,4 @@ void ULeeMainHUDWidget::ClearSubtitle()
 		SubtitleWidget->ClearSubtitle();
 	}
 }
+// 2026.12.18 李奕勋 end

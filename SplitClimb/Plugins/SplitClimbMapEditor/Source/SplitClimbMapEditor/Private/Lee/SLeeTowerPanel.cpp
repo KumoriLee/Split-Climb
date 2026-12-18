@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/SLeeTowerPanel.h"
 
 #include "Lee/LeeMapEditorTool.h"
@@ -20,18 +21,30 @@
 // 2026.12.17 Lee start
 namespace LeeTowerHolds
 {
+/**
+ * @brief 編集用ワールドの現在のレベルを調べる。
+ * @return 操作対象のレベル。取得できなければ nullptr。
+ */
 static ULevel* CurrentLevel()
 {
 	UWorld* World = GEditor && !GEditor->PlayWorld ? GEditor->GetEditorWorldContext(false).World() : nullptr;
 	return World && World->WorldType == EWorldType::Editor ? World->GetCurrentLevel() : nullptr;
 }
 
+/**
+ * @brief 編集対象となる単一の選択アクタを取得する。
+ * @return 一つだけ選択していればそのアクタ、それ以外は nullptr。
+ */
 static AActor* Selected()
 {
 	USelection* Selection = GEditor ? GEditor->GetSelectedActors() : nullptr;
 	return Selection && Selection->Num() == 1 ? Selection->GetTop<AActor>() : nullptr;
 }
 
+/**
+ * @brief 配置したアクタへエディタの選択を移す。
+ * @param Actor 編集対象のアクタ。
+ */
 static void Select(AActor* Actor)
 {
 	GEditor->SelectNone(false, true, false);
@@ -40,6 +53,7 @@ static void Select(AActor* Actor)
 }
 }
 
+/** @brief 貼り付け配置の画面と塔用ホールドの編集画面を切り替える枠を作る。 */
 void SLeeTowerPanel::Construct(const FArguments& Args, TSharedPtr<FLeeMapEditorTool> InTool)
 {
 	Tool = InTool;
@@ -82,6 +96,7 @@ void SLeeTowerPanel::Construct(const FArguments& Args, TSharedPtr<FLeeMapEditorT
 	];
 }
 
+/** @brief プリセットを新規配置の初期値にするか、通常の配置画面へ戻る。 */
 void SLeeTowerPanel::Show(const FPreset* Preset)
 {
 	if (Preset && Tool->IsModeActive()) Tool->SetArmed(false);
@@ -100,6 +115,7 @@ void SLeeTowerPanel::Show(const FPreset* Preset)
 	Refresh();
 }
 
+/** @brief 既存ホールドの設定を編集用と変更検出用に分けて読み込む。 */
 void SLeeTowerPanel::Load(AActor* Actor)
 {
 	using namespace LeeTowerHolds;
@@ -128,6 +144,7 @@ void SLeeTowerPanel::Load(AActor* Actor)
 	Refresh();
 }
 
+/** @brief 既存の動的ホールドを高さ順に並べて選択できるようにする。 */
 TSharedRef<SWidget> SLeeTowerPanel::Menu()
 {
 	using namespace LeeTowerHolds;
@@ -159,6 +176,7 @@ TSharedRef<SWidget> SLeeTowerPanel::Menu()
 	return Builder.MakeWidget();
 }
 
+/** @brief 配置種別と編集状態に合わせて入力欄と適用操作を組み直す。 */
 void SLeeTowerPanel::Refresh()
 {
 	using namespace LeeTowerHolds;
@@ -345,6 +363,7 @@ void SLeeTowerPanel::Refresh()
 	Body->SetContent(SNew(SScrollBox) + SScrollBox::Slot()[Form]);
 }
 
+/** @brief 選択と元の値が変わっていないかを確認して更新し、新規なら配置後に選択する。 */
 FReply SLeeTowerPanel::Commit()
 {
 	using namespace LeeTowerHolds;
@@ -354,6 +373,7 @@ FReply SLeeTowerPanel::Commit()
 	{
 		AActor* Actor = Target.Get();
 		FSettings Latest{Draft.Kind};
+		/** @brief パネルを開いた後に別の操作で変更された値を古い下書きで上書きしない。 */
 		if (!Actor || Actor != Selected() || Actor->GetLevel() != Level || !Read(Actor, Latest) || Latest != Original)
 		{
 			Status = TEXT("选择或实例参数已变化。请重新读取后再应用。");
@@ -378,3 +398,4 @@ FReply SLeeTowerPanel::Commit()
 	return FReply::Handled();
 }
 // 2026.12.17 Lee end
+// 2026.12.18 李奕勋 end

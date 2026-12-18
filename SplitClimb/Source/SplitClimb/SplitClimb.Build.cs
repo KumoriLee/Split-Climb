@@ -1,9 +1,15 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
+// 2026.12.18 李奕勋 start
 
 using UnrealBuildTool;
 
+/** @brief 登攀ゲームのランタイムモジュール規則。 */
 public class SplitClimb : ModuleRules
 {
+	/**
+	 * @brief ゲームプレイと UMG の公開依存を指定し、SlateCore は内部で使用する。
+	 * @param Target ビルド対象の設定。
+	 */
 	public SplitClimb(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
@@ -26,3 +32,4 @@ public class SplitClimb : ModuleRules
 		// To include OnlineSubsystemSteam, add it to the plugins section in your uproject file with the Enabled attribute set to true
 	}
 }
+// 2026.12.18 李奕勋 end

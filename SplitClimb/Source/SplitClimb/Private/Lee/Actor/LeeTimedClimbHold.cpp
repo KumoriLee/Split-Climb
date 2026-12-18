@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/Actor/LeeTimedClimbHold.h"
 
 #include "Components/BoxComponent.h"
@@ -8,6 +9,7 @@
 #include "Tanimura/Actor/ClimbCharacter.h"
 #include "Tanimura/Component/HandComponent.h"
 
+/** @brief 掴み判定用の箱と衝突しない岩の外観を作成する。 */
 ALeeTimedClimbHold::ALeeTimedClimbHold()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -22,6 +24,7 @@ ALeeTimedClimbHold::ALeeTimedClimbHold()
 	Rock->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
+/** @brief 正面寸法に合わせて判定箱と岩の表示倍率を調整する。 */
 void ALeeTimedClimbHold::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
@@ -29,6 +32,7 @@ void ALeeTimedClimbHold::OnConstruction(const FTransform& Transform)
 	Rock->SetRelativeScale3D(FVector(1, FaceSize.X / 54, FaceSize.Y / 44));
 }
 
+/** @brief 復元用のマテリアルを保存して亀裂表現を準備する。 */
 void ALeeTimedClimbHold::BeginPlay()
 {
 	Super::BeginPlay();
@@ -43,6 +47,7 @@ void ALeeTimedClimbHold::BeginPlay()
 	}
 }
 
+/** @brief 判定が有効な間に掴んだ手を荷重の計算対象に加える。 */
 void ALeeTimedClimbHold::OnHandGrabbed_Implementation(UHandComponent* Hand)
 {
 	if (IsValid(Hand) && Grip->IsQueryCollisionEnabled())
@@ -51,6 +56,7 @@ void ALeeTimedClimbHold::OnHandGrabbed_Implementation(UHandComponent* Hand)
 	}
 }
 
+/** @brief 離れた手を荷重の計算対象から外す。 */
 void ALeeTimedClimbHold::OnHandReleased_Implementation(UHandComponent* Hand)
 {
 	Hands.Remove(Hand);
@@ -86,6 +92,7 @@ void ALeeTimedClimbHold::ShowChips(float Age)
 	}
 }
 
+/** @brief 掴み判定を止め、接触中の手を解放して復元待ちに移る。 */
 void ALeeTimedClimbHold::Collapse()
 {
 	State = ELeeRockState::Broken;
@@ -112,6 +119,7 @@ void ALeeTimedClimbHold::Collapse()
 	}
 }
 
+/** @brief 手の数に応じて損傷を進め、崩落後は待ち時間を経て判定と外観を戻す。 */
 void ALeeTimedClimbHold::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -136,6 +144,7 @@ void ALeeTimedClimbHold::Tick(float DeltaSeconds)
 	}
 
 	/** @brief 掌の面オフセットを含めて前フレームの掴みを再検証する。 */
+	/** @brief 通知だけに頼らず、実際の掴み位置を箱のローカル座標に戻して荷重を数え直す。 */
 	Hands.Reset();
 	for (TActorIterator<AClimbCharacter> It(GetWorld()); It; ++It)
 	{
@@ -180,3 +189,4 @@ void ALeeTimedClimbHold::Tick(float DeltaSeconds)
 		Fissure->SetScalarParameterValue(TEXT("Glow"), 2.3f + Heat * (4.f + 3.8f*FMath::Sin(Phase*22)));
 	}
 }
+// 2026.12.18 李奕勋 end

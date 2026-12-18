@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/LeeMeshKind.h"
 
 #include "Lee/LeeClimbSurfaceBake.h"
@@ -21,28 +22,40 @@
 
 namespace LeeMeshKind
 {
+	/** @brief アクタの分類名を格納するタグの接頭辞。 */
 	const FString KindTagPrefix(TEXT("SplitClimbKind="));
 
 	namespace
 	{
+		/** @brief 共有設定のメッシュ分類セクション名。 */
 		const TCHAR* const ConfigSectionName = TEXT("SplitClimbMeshKinds");
+		/** @brief 未登録メッシュに適用する既定分類の設定キー。 */
 		const TCHAR* const DefaultKindKey = TEXT("DefaultKind");
 
 		/** @brief メモリ上にキャッシュされたメッシュ分類マッピング状態。 */
 		struct FMappingCache
 		{
+			/** @brief 設定ファイルの初回読込が完了したか。 */
 			bool bLoaded = false;
+			/** @brief 個別指定がないメッシュに使う分類。 */
 			EKind DefaultKind = EKind::Wall;
+			/** @brief 登録順を保持するアセットパスと分類の対応。 */
 			TArray<TPair<FString, EKind>> OrderedEntries;
+			/** @brief 分類の保存後に配置一覧などへ更新を通知するデリゲート。 */
 			FSimpleMulticastDelegate ChangedDelegate;
 		};
 
+		/**
+		 * @brief 分類と変更通知を共有する静的なキャッシュを取得する。
+		 * @return モジュール内で共有する分類キャッシュ。
+		 */
 		FMappingCache& GetCache()
 		{
 			static FMappingCache Cache;
 			return Cache;
 		}
 
+		/// @param Cache 分類設定とメッシュ登録順を保持するキャッシュ。
 		/** @brief 初期シード（既定 4 メッシュ）をキャッシュへ投入する。 */
 		void PopulateDefaultSeed(FMappingCache& Cache)
 		{
@@ -54,6 +67,8 @@ namespace LeeMeshKind
 			Cache.OrderedEntries.Emplace(TEXT("/Game/LP_RocksandCliffs/Meshes/sm_rock_small_02.sm_rock_small_02"), EKind::Hold);
 		}
 
+		/// @param Cache 分類設定とメッシュ登録順を保持するキャッシュ。
+		/// @return 共有設定を書き込めた場合は true。
 		/** @brief 現在のキャッシュ内容を Config/DefaultSplitClimbMapEditor.ini へ書き出す。 */
 		bool SaveCacheToDisk(const FMappingCache& Cache)
 		{
@@ -153,6 +168,9 @@ namespace LeeMeshKind
 			}
 		}
 
+		/// @param Tags 検索するアクタのタグ一覧。
+		/// @param OutKind 見つかった分類の格納先。
+		/// @return 有効な分類タグがあれば true。
 		/** @brief タグ配列から SplitClimbKind=... を探して解析する。 */
 		bool TryReadKindFromTags(const TArray<FName>& Tags, EKind& OutKind)
 		{
@@ -171,6 +189,8 @@ namespace LeeMeshKind
 			return false;
 		}
 
+		/// @param OutActors 処理対象の静的メッシュアクタを受け取る配列。
+		/// @param OutSkippedCount 管理対象外として除いた選択数。
 		/** @brief 現在エディタで選択中の管理対象 AStaticMeshActor 配列を収集する。 */
 		void CollectSelectedManagedActors(TArray<AStaticMeshActor*>& OutActors, int32& OutSkippedCount)
 		{
@@ -199,6 +219,8 @@ namespace LeeMeshKind
 			}
 		}
 
+		/// @param Actor メッシュごとの設定を照合するアクタ。
+		/// @return メッシュ固有の指定または既定の分類。
 		/** @brief 静的メッシュアクタから設定上の推奨分類（マッピングまたは既定分類）を解決する。 */
 		EKind ResolveFallbackKindForActor(const AStaticMeshActor& Actor)
 		{
@@ -220,6 +242,7 @@ namespace LeeMeshKind
 		}
 	}
 
+	/** @brief 列挙値をタグと設定ファイルに共通の識別文字列へ変換する。 */
 	const TCHAR* KindToToken(const EKind Kind)
 	{
 		switch (Kind)
@@ -233,6 +256,7 @@ namespace LeeMeshKind
 		}
 	}
 
+	/** @brief 保存済みの分類文字列を列挙値に戻す。 */
 	bool TryParseKindToken(const FString& Token, EKind& OutKind)
 	{
 		const FString Trimmed = Token.TrimStartAndEnd();
@@ -259,6 +283,7 @@ namespace LeeMeshKind
 		return false;
 	}
 
+	/** @brief 分類に対応するパネルの表示名を選ぶ。 */
 	FText GetKindDisplayName(const EKind Kind)
 	{
 		switch (Kind)
@@ -272,6 +297,7 @@ namespace LeeMeshKind
 		}
 	}
 
+	/** @brief プレイヤーに対する衝突応答を表示名に変換する。 */
 	FText GetPawnCollisionDisplayName(const EPawnCollision Mode)
 	{
 		switch (Mode)
@@ -284,6 +310,7 @@ namespace LeeMeshKind
 		}
 	}
 
+	/** @brief 静的メッシュの分類を適用できるアクタか調べる。 */
 	bool IsManagedActor(const AActor* Actor)
 	{
 		if (!IsValid(Actor)
@@ -305,6 +332,7 @@ namespace LeeMeshKind
 		return MeshActor != nullptr && MeshActor->GetStaticMeshComponent() != nullptr;
 	}
 
+	/** @brief 分類がアクタ自身に明示されているか調べる。 */
 	bool HasExplicitKindTag(const AActor* Actor)
 	{
 		if (!IsValid(Actor))
@@ -326,6 +354,7 @@ namespace LeeMeshKind
 		return false;
 	}
 
+	/** @brief アクタに記録された分類をタグから読み出す。 */
 	EKind GetKind(const AActor* Actor)
 	{
 		if (!IsValid(Actor))
@@ -355,6 +384,7 @@ namespace LeeMeshKind
 		return EKind::None;
 	}
 
+	/** @brief 衝突の有効状態とポーン用チャンネルの応答を照合する。 */
 	EPawnCollision GetPawnCollision(const AStaticMeshActor* Actor)
 	{
 		if (!IsValid(Actor))
@@ -387,11 +417,13 @@ namespace LeeMeshKind
 		return EPawnCollision::Other;
 	}
 
+	/** @brief 分類に応じた標準の衝突応答を選ぶ。 */
 	EPawnCollision GetDefaultCollision(const EKind Kind)
 	{
 		return (Kind == EKind::Decoration) ? EPawnCollision::NoCollision : EPawnCollision::Block;
 	}
 
+	/** @brief 変更を記録しながらプレイヤーに対する衝突応答を変更する。 */
 	void ApplyPawnCollision(AStaticMeshActor& Actor, const EPawnCollision Mode)
 	{
 		UStaticMeshComponent* Comp = Actor.GetStaticMeshComponent();
@@ -451,6 +483,7 @@ namespace LeeMeshKind
 		Actor.MarkPackageDirty();
 	}
 
+	/** @brief 分類に対応する衝突応答と乗り上がり可否を適用する。 */
 	void ApplyDefaultCollisionForKind(AStaticMeshActor& Actor, const EKind Kind)
 	{
 		UStaticMeshComponent* Comp = Actor.GetStaticMeshComponent();
@@ -471,6 +504,7 @@ namespace LeeMeshKind
 		}
 	}
 
+	/** @brief 分類タグを更新し、指定された場合だけ衝突も既定値に合わせる。 */
 	void SetKind(AStaticMeshActor& Actor, const EKind Kind, const bool bApplyDefaultCollision)
 	{
 		UStaticMeshComponent* Comp = Actor.GetStaticMeshComponent();
@@ -526,11 +560,13 @@ namespace LeeMeshKind
 		Actor.MarkPackageDirty();
 	}
 
+	/** @brief プロジェクト共通の分類設定ファイルの場所を組み立てる。 */
 	FString GetConfigFilePath()
 	{
 		return FPaths::Combine(FPaths::ProjectConfigDir(), TEXT("DefaultSplitClimbMapEditor.ini"));
 	}
 
+	/** @brief パッケージ名とオブジェクトパスを同じ形式にそろえる。 */
 	FSoftObjectPath NormalizeMeshPath(const FSoftObjectPath& MeshPath)
 	{
 		FString Raw = MeshPath.ToString().TrimStartAndEnd();
@@ -552,6 +588,7 @@ namespace LeeMeshKind
 		return FSoftObjectPath(Raw);
 	}
 
+	/** @brief 正規化したパスに個別の分類が登録されているか検索する。 */
 	bool HasExplicitMeshKind(const FSoftObjectPath& MeshPath, EKind* OutKind)
 	{
 		EnsureCacheLoaded();
@@ -576,6 +613,7 @@ namespace LeeMeshKind
 		return false;
 	}
 
+	/** @brief 個別登録がなければ未登録メッシュ用の分類を選ぶ。 */
 	EKind GetMeshKind(const FSoftObjectPath& MeshPath)
 	{
 		EKind Found = EKind::Wall;
@@ -586,6 +624,7 @@ namespace LeeMeshKind
 		return GetDefaultKind();
 	}
 
+	/** @brief 素材ごとの分類を更新して保存し、変更を購読先へ伝える。 */
 	bool SetMeshKind(const FSoftObjectPath& MeshPath, const EKind Kind)
 	{
 		if (Kind == EKind::None)
@@ -629,12 +668,14 @@ namespace LeeMeshKind
 		return true;
 	}
 
+	/** @brief 個別に登録されていないメッシュに使う分類を読み出す。 */
 	EKind GetDefaultKind()
 	{
 		EnsureCacheLoaded();
 		return GetCache().DefaultKind;
 	}
 
+	/** @brief 未登録メッシュの扱いを変更して保存結果を反映する。 */
 	bool SetDefaultKind(const EKind Kind)
 	{
 		if (Kind == EKind::None)
@@ -659,6 +700,7 @@ namespace LeeMeshKind
 		return true;
 	}
 
+	/** @brief 指定された分類のパスだけを登録順に抽出する。 */
 	TArray<FSoftObjectPath> GetMeshesOfKind(const EKind Kind)
 	{
 		EnsureCacheLoaded();
@@ -673,12 +715,14 @@ namespace LeeMeshKind
 		return Result;
 	}
 
+	/** @brief 分類の変更を監視するための共有デリゲートを提供する。 */
 	FSimpleMulticastDelegate& OnMappingChanged()
 	{
 		EnsureCacheLoaded();
 		return GetCache().ChangedDelegate;
 	}
 
+	/** @brief ドロップで新しく配置したメッシュに分類と対応する衝突設定を与える。 */
 	void ClassifyDroppedActors(const TArray<AActor*>& Actors)
 	{
 		TArray<AStaticMeshActor*> Targets;
@@ -712,6 +756,7 @@ namespace LeeMeshKind
 		}
 	}
 
+	/** @brief 選択中のアクタについて分類別と衝突応答別の件数を集計する。 */
 	FSelectionSummary SummarizeSelection()
 	{
 		FSelectionSummary Summary;
@@ -737,6 +782,7 @@ namespace LeeMeshKind
 		return Summary;
 	}
 
+	/** @brief 管理対象に絞って選択中のメッシュの分類をまとめて変更する。 */
 	FString SetKindOnSelection(const EKind Kind, const bool bApplyDefaultCollision)
 	{
 		if (Kind == EKind::None)
@@ -775,6 +821,7 @@ namespace LeeMeshKind
 			SelectedActors.Num(), *KindName, *CollisionSuffix, *SkipSuffix);
 	}
 
+	/** @brief 選択された管理対象に同じ衝突応答を適用する。 */
 	FString ApplyPawnCollisionOnSelection(const EPawnCollision Mode)
 	{
 		if (Mode == EPawnCollision::Other)
@@ -810,6 +857,7 @@ namespace LeeMeshKind
 			SelectedActors.Num(), *ColName, *SkipSuffix);
 	}
 
+	/** @brief 各アクタの分類を解決して標準の衝突設定に戻す。 */
 	FString RestoreDefaultCollisionOnSelection()
 	{
 		TArray<AStaticMeshActor*> SelectedActors;
@@ -844,6 +892,7 @@ namespace LeeMeshKind
 			SelectedActors.Num(), *SkipSuffix);
 	}
 
+	/** @brief 衝突設定に触れず、分類が欠けている静的メッシュにタグを補う。 */
 	int32 TagUnclassifiedInLevel(UWorld* World, FString* OutMessage)
 	{
 		if (!World || !World->GetCurrentLevel())
@@ -898,6 +947,7 @@ namespace LeeMeshKind
 		return UnclassifiedActors.Num();
 	}
 
+	/** @brief 指定された分類に一致する管理対象をレベル内から選択する。 */
 	int32 SelectAllOfKind(UWorld* World, const EKind Kind, FString* OutMessage)
 	{
 		if (!GEditor || !World || !World->GetCurrentLevel())
@@ -939,3 +989,4 @@ namespace LeeMeshKind
 		return Matches.Num();
 	}
 }
+// 2026.12.18 李奕勋 end

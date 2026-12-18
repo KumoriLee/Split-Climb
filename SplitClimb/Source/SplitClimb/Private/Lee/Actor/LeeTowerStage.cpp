@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/Actor/LeeTowerStage.h"
 
 #include "Camera/CameraComponent.h"
@@ -9,6 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 
+/** @brief 足場の子から折り戸を集め、収納先と並び順を決める。 */
 FLeeLedgeShutters::FLeeLedgeShutters(AActor* InDeck) : Deck(InDeck)
 {
 	TArray<AActor*> Children;
@@ -82,6 +84,7 @@ void FLeeLedgeShutters::Update(bool bOpen, bool bLanded, float DeltaSeconds, USo
 }
 // 2026.12.15 李奕勋 end
 
+/** @brief 縦スクロール用カメラと毎フレームの追従処理を用意する。 */
 ALeeTowerStage::ALeeTowerStage()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -90,6 +93,7 @@ ALeeTowerStage::ALeeTowerStage()
 	GetCameraComponent()->SetConstraintAspectRatio(false);
 }
 
+/** @brief ステージ上の足場を登録し、吊り橋の表示設定を適用する。 */
 void ALeeTowerStage::BeginPlay()
 {
 	Super::BeginPlay();
@@ -107,6 +111,7 @@ void ALeeTowerStage::BeginPlay()
 	}
 }
 
+/** @brief 足元と接地先から折り戸を動かし、カメラの横移動を範囲内に収める。 */
 void ALeeTowerStage::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -141,3 +146,4 @@ void ALeeTowerStage::Tick(float DeltaSeconds)
 		FRotator(-5,0,0));
 	if (bAcquire) PC->SetViewTarget(this);
 }
+// 2026.12.18 李奕勋 end

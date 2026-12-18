@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/LeeClimbSurfaceBake.h"
 
 #include "Components/BoxComponent.h"
@@ -30,15 +31,21 @@
 #include "Misc/Guid.h"
 // 2026.12.05 李奕勋 end
 
+/** @brief 焼き込んだ面を他の生成部品と区別するタグ。 */
 const FName LeeClimbSurfaceBake::SurfaceTag(TEXT("LeeClimbSurfaceBake"));
 // 2026.12.05 李奕勋 start
+/** @brief 固定 X 座標に投影済みの登攀面を表すタグ。 */
 const FName LeeClimbSurfaceBake::PlaneTag(TEXT("LeeClimbGripPlane"));
+/** @brief 平面のワールド X 座標を復元するためのタグ接頭辞。 */
 const FName LeeClimbSurfaceBake::PlaneXTagPrefix(TEXT("LeeClimbGripPlaneX="));
 // 2026.12.05 李奕勋 end
 // 2026.12.05 李奕勋 start
+/** @brief ブロックの基準点となるマーカーの識別タグ。 */
 const FName LeeClimbSurfaceBake::BlockMarkerTag(TEXT("LeeClimbGripBlock"));
+/** @brief ホールドの所属ブロック ID を保存するタグ接頭辞。 */
 const FString LeeClimbSurfaceBake::BlockMemberTagPrefix(TEXT("LeeClimbGripBlock="));
 
+/** @brief 所属タグを検索し、保存された識別子を GUID として読み取る。 */
 TOptional<FGuid> LeeClimbSurfaceBake::ReadHoldBlockId(const AActor* Hold)
 {
 	if (!Hold)
@@ -67,6 +74,7 @@ TOptional<FGuid> LeeClimbSurfaceBake::ReadHoldBlockId(const AActor* Hold)
 	return TOptional<FGuid>();
 }
 
+/** @brief 古い所属タグを取り除いて指定されたブロック ID に統一する。 */
 void LeeClimbSurfaceBake::SetHoldBlockId(AActor* Hold, const FGuid& BlockId)
 {
 	if (!Hold)
@@ -89,6 +97,7 @@ void LeeClimbSurfaceBake::SetHoldBlockId(AActor* Hold, const FGuid& BlockId)
 	}
 }
 
+/** @brief 同じレベルにあるマーカーから対象の識別子を持つものを探す。 */
 ATargetPoint* LeeClimbSurfaceBake::FindGripBlockMarker(ULevel* Level, const FGuid& BlockId)
 {
 	if (!Level || !BlockId.IsValid())
@@ -120,6 +129,7 @@ namespace
 	const TCHAR* const BlockBoundsTagPrefix = TEXT("LeeClimbGripBounds=");
 }
 
+/** @brief マーカーの保存値から手動で指定した YZ 範囲を復元する。 */
 TOptional<FBox2D> LeeClimbSurfaceBake::ReadBlockBounds(const ATargetPoint* Marker)
 {
 	if (!IsValid(Marker) || !Marker->bIsEditorOnlyActor || !Marker->ActorHasTag(BlockMarkerTag))
@@ -153,12 +163,14 @@ TOptional<FBox2D> LeeClimbSurfaceBake::ReadBlockBounds(const ATargetPoint* Marke
 	return {};
 }
 
+/** @brief ホールドが所属するブロックを経由して手動の切り取り範囲を調べる。 */
 TOptional<FBox2D> LeeClimbSurfaceBake::ReadHoldBlockBounds(const AActor* Hold)
 {
 	const TOptional<FGuid> BlockId = ReadHoldBlockId(Hold);
 	return BlockId.IsSet() ? ReadBlockBounds(FindGripBlockMarker(Hold->GetLevel(), *BlockId)) : TOptional<FBox2D>();
 }
 
+/** @brief 手動範囲を書き換え、指定がなければ自動計算に戻す。 */
 void LeeClimbSurfaceBake::SetBlockBounds(ATargetPoint& Marker, const TOptional<FBox2D>& Bounds)
 {
 	Marker.Modify();
@@ -189,6 +201,7 @@ namespace
 	 * @param InOutVerts 入出力ポリゴン頂点（盒体局所座標）。
 	 * @param PlaneNormal 平面の外向き法線（単位ベクトル）。
 	 * @param PlaneD 平面式 Normal·X = D。
+	 * @param Tolerance 平面上とみなす距離の許容差。
 	 */
 	// 2026.12.09 李奕勋 start
 	//void ClipPolygonByPlane(TArray<FVector>& InOutVerts, const FVector& PlaneNormal, const double PlaneD)
@@ -254,12 +267,16 @@ namespace
 	// 抓握平面（固定 X 平面）用の内部ヘルパー
 	// ---------------------------------------------------------------------------
 
+	/// @param InValue 入力欄の値（cm）。
+	/// @return 0.01 cm 単位に丸めた比較用の値。
 	/** @brief 並べ替えの比較に使う距離・座標を 0.01 cm 単位へ丸める（近似一致による順序の不整合を避ける）。 */
 	double QuantizeKey(const double InValue)
 	{
 		return FMath::RoundToDouble(InValue * 100.0);
 	}
 
+	/// @param InPlaneX 登攀面のワールド X 座標（cm）。
+	/// @return 深度を保存するタグ名。
 	/** @brief 平面 X を ComponentTags 用のタグへ変換する（double が往復できるよう有効数字 17 桁で書く）。 */
 	FName MakePlaneXTag(const double InPlaneX)
 	{
@@ -270,6 +287,9 @@ namespace
 		return FName(*TagString);
 	}
 
+	/// @param InTag 深度情報を読み取るタグ。
+	/// @param OutPlaneX 取得した平面のワールド X 座標（cm）。
+	/// @return タグから深度を読み取れた場合は true。
 	/** @brief タグから平面 X を読む。接頭辞が違う・値を解析できない・有限でない場合は false。 */
 	bool ParsePlaneXTag(const FName& InTag, double& OutPlaneX)
 	{
@@ -282,6 +302,8 @@ namespace
 		return LexTryParseString(OutPlaneX, *TagString.RightChop(PlaneXTagPrefixString.Len())) && FMath::IsFinite(OutPlaneX);
 	}
 
+	/// @param Hold 処理対象のホールド。
+	/// @param OutComponents 見つかった生成面を受け取る配列。
 	/** @brief 生成面コンポーネント（SurfaceTag 付き UProceduralMeshComponent）をすべて集める。 */
 	void CollectSurfaceComponents(AActor* Hold, TArray<UProceduralMeshComponent*>& OutComponents)
 	{
@@ -301,6 +323,9 @@ namespace
 		}
 	}
 
+	/// @param Comp 処理対象の生成面コンポーネント。
+	/// @param OutWorldVertices 三頂点ずつ三角形を表すワールド座標の配列。
+	/// @return 有効な三角形を取得できた場合は true。
 	/** @brief 生成面コンポーネントの section 0 をワールド三角形（3 頂点ずつ）として読む。範囲外インデックスの組は捨てる。 */
 	bool ReadSectionWorldTriangles(UProceduralMeshComponent* Comp, TArray<FVector>& OutWorldVertices)
 	{
@@ -340,6 +365,8 @@ namespace
 		return OutWorldVertices.Num() > 0;
 	}
 
+	/// @param Comp 処理対象の生成面コンポーネント。
+	/// @return 掴み判定のクエリに応答する面なら true。
 	/** @brief 生成面が保存済みの裁切面として使えるか（登録済み・クエリ有効・Climbable を Block・section 0 が非空）。 */
 	bool IsQueryableSurface(UProceduralMeshComponent* Comp)
 	{
@@ -350,6 +377,9 @@ namespace
 			&& Comp->GetNumSections() > 0;
 	}
 
+	/// @param Hold 処理対象のホールド。
+	/// @param OutWorldVertices 三頂点ずつ三角形を表すワールド座標の配列。
+	/// @return 保存された面から三角形を復元できれば true。
 	/** @brief 抓点の保存済み裁切面（クエリ可能な旧生成面）をワールド三角形として読む。 */
 	bool ReadSavedSurfaceTriangles(AActor* Hold, TArray<FVector>& OutWorldVertices)
 	{
@@ -357,6 +387,8 @@ namespace
 		return IsQueryableSurface(SavedSurface) && ReadSectionWorldTriangles(SavedSurface, OutWorldVertices);
 	}
 
+	/// @param Comp 処理対象の生成面コンポーネント。
+	/// @param InPlaneX 登攀面のワールド X 座標（cm）。
 	/** @brief 平面コンポーネントのタグを現在の X へ整える（PlaneTag を付け、旧い X タグを置き換える）。 */
 	void UpdatePlaneTags(UProceduralMeshComponent& Comp, const double InPlaneX)
 	{
@@ -368,6 +400,7 @@ namespace
 		Comp.ComponentTags.AddUnique(MakePlaneXTag(InPlaneX));
 	}
 
+	/// @param BoxComp ホールドの判定箱。
 	/** @brief 抓点盒体の Climbable 応答を Ignore へ揃える（既に Ignore なら何もしない）。 */
 	void EnsureBoxIgnoresClimbable(UBoxComponent& BoxComp)
 	{
@@ -378,6 +411,7 @@ namespace
 		}
 	}
 
+	/// @param Comp 処理対象の生成面コンポーネント。
 	/** @brief 生成面コンポーネントを絶対変換にする（位置・回転・スケールとも親の姿勢に依存しない）。 */
 	void EnsureAbsoluteTransform(USceneComponent& Comp)
 	{
@@ -462,6 +496,8 @@ namespace
 		return ResultX;
 	}
 
+	/// @param Hold 処理対象のホールド。
+	/// @return 対象の静的メッシュ部品。見つからなければ nullptr。
 	/** @brief ルート盒体の AttachParent（貼附先岩体）を静的メッシュコンポーネントとして返す（懸空なら nullptr）。 */
 	UStaticMeshComponent* ResolveAttachRock(AActor* Hold)
 	{
@@ -473,6 +509,9 @@ namespace
 	 * @brief 抓点 1 件分の投影前の世界三角形を集める（読み取りのみ）。
 	 *        bPreferSavedGeometry = true は保存済み裁切面を優先し、false は貼附先岩体を優先する。
 	 *        どちらも得られない場合は空にする。生成面を一度も持たずソースも無い抓点は拒否する。
+	 * @param Hold 処理対象のホールド。
+	 * @param bPreferSavedGeometry 保存済みの三角形を優先して使うか。
+	 * @param OutPlan 取得した形状と判定結果を書き込む計画。
 	 */
 	void CollectPlanGeometry(AActor* Hold, const bool bPreferSavedGeometry, LeeClimbSurfaceBake::FHoldPlan& OutPlan)
 	{
@@ -645,6 +684,7 @@ namespace
 	 */
 	int32 PickAutoBaseHoldIndex(UWorld* World, const TArray<LeeClimbSurfaceBake::FHoldPlan>& InPlans)
 	{
+		/** @brief 開始地点からの距離と座標を比較して基準ホールドを決める候補。 */
 		struct FCandidate
 		{
 			int32 Index = INDEX_NONE;  //!< InPlans へのインデックス
@@ -748,6 +788,10 @@ namespace
 	/**
 	 * @brief 抓点の生成面をすべて空にして衝突を無効化する（平面 X を決められなかった場合の空結果）。
 	 *        平面 X が無いため PlaneTag は書かない。盒体の Climbable は Ignore にする。
+	 * @param Hold 処理対象のホールド。
+	 * @param OutMessage 処理結果や失敗理由を受け取る文字列。
+	 * @param InReason 面を無効にする理由。
+	 * @return 生成面と判定箱の掴み判定を無効にできれば true。
 	 */
 	bool ClearHoldSurfaces(AActor* Hold, FString& OutMessage, const FString& InReason)
 	{
@@ -772,6 +816,8 @@ namespace
 		return true;
 	}
 
+	/// @param Hold 処理対象のホールド。
+	/// @return 判定箱または生成面に掴み判定が残っていれば true。
 	/** @brief 平面へ移行できない抓点が旧い Climbable 応答を残していないか確認する。 */
 	bool HasGripCollision(AActor* Hold)
 	{
@@ -797,6 +843,7 @@ namespace
 // 書き込み部分は ProjectToPlane へ移し、旧コードは関数末尾にコメントで残す。
 // 元のコードは消さない
 //bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString& OutMessage)
+/** @brief 岩の三角形を判定箱の局所空間で切り取り、外向きの面をワールド座標へ戻す。 */
 bool LeeClimbSurfaceBake::ClipRockToWorld(AActor* Hold, UStaticMeshComponent* Rock, TArray<FVector>& OutWorldVertices, FString& OutMessage)
 {
 	OutMessage.Reset();
@@ -1052,6 +1099,7 @@ bool LeeClimbSurfaceBake::ClipRockToWorld(AActor* Hold, UStaticMeshComponent* Ro
 //}
 // 2026.12.05 李奕勋 end
 
+/** @brief 所属ブロックの深度を優先し、未所属なら岩面からの深度推定も試す。 */
 bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString& OutMessage)
 {
 	// 2026.12.05 李奕勋 start
@@ -1108,6 +1156,7 @@ bool LeeClimbSurfaceBake::Bake(AActor* Hold, UStaticMeshComponent* Rock, FString
 }
 
 // 2026.12.05 李奕勋 start
+/** @brief ホールドの生成クラスとルートの判定箱を照合する。 */
 bool LeeClimbSurfaceBake::IsHoldActor(AActor* InActor)
 {
 	if (!InActor || InActor->IsPendingKillPending() || InActor->HasAnyFlags(RF_ArchetypeObject | RF_ClassDefaultObject))
@@ -1128,11 +1177,13 @@ bool LeeClimbSurfaceBake::IsHoldActor(AActor* InActor)
 }
 
 // 2026.12.05 李奕勋 start
+/** @brief 装飾専用のタグで貼り付け対象から除外するアクタを判定する。 */
 bool LeeClimbSurfaceBake::IsDecorationActor(const AActor* InActor)
 {
 	return InActor != nullptr && InActor->Tags.Contains(LeeMapEditor::DecorationTag);
 }
 
+/** @brief 部品と所有アクタの両方から装飾の指定を調べる。 */
 bool LeeClimbSurfaceBake::IsDecorationComponent(const UPrimitiveComponent* InComponent)
 {
 	if (InComponent == nullptr)
@@ -1144,6 +1195,7 @@ bool LeeClimbSurfaceBake::IsDecorationComponent(const UPrimitiveComponent* InCom
 }
 // 2026.12.05 李奕勋 end
 
+/** @brief ルートの判定箱を優先し、見つからなければアクタの箱を検索する。 */
 UBoxComponent* LeeClimbSurfaceBake::GetHoldBox(AActor* Hold)
 {
 	if (!IsValid(Hold))
@@ -1159,6 +1211,7 @@ UBoxComponent* LeeClimbSurfaceBake::GetHoldBox(AActor* Hold)
 }
 
 // 2026.12.09 李奕勋 start
+/** @brief 取り付け先の岩を解決し、ブロック範囲を適用する前の面を切り出す。 */
 bool LeeClimbSurfaceBake::ClipAttachedRock(AActor* Hold, TArray<FVector>& OutWorldVertices, FString& OutMessage)
 {
 	UStaticMeshComponent* Rock = ResolveAttachRock(Hold);
@@ -1172,6 +1225,7 @@ bool LeeClimbSurfaceBake::ClipAttachedRock(AActor* Hold, TArray<FVector>& OutWor
 }
 
 //bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, const TArray<FVector>& InWorldVertices, FString& OutMessage)
+/** @brief ワールド頂点を一定の X 座標へ投影し、生成面の形状と衝突を更新する。 */
 bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, const TArray<FVector>& InSourceVertices, FString& OutMessage)
 // 2026.12.09 李奕勋 end
 {
@@ -1373,6 +1427,7 @@ bool LeeClimbSurfaceBake::ProjectToPlane(AActor* Hold, const double InPlaneX, co
 	return true;
 }
 
+/** @brief 保存形状または岩面を使ってホールドを所属先の登攀面に合わせる。 */
 bool LeeClimbSurfaceBake::BakeToLevelPlane(AActor* Hold, const bool bPreferSavedGeometry, FString& OutMessage)
 {
 	OutMessage.Reset();
@@ -1449,6 +1504,7 @@ bool LeeClimbSurfaceBake::BakeToLevelPlane(AActor* Hold, const bool bPreferSaved
 }
 // 2026.12.05 李奕勋 end
 
+/** @brief 焼き込み済みの面を識別タグで検索する。 */
 UPrimitiveComponent* LeeClimbSurfaceBake::FindSurface(AActor* Hold)
 {
 	if (!IsValid(Hold))
@@ -1469,6 +1525,7 @@ UPrimitiveComponent* LeeClimbSurfaceBake::FindSurface(AActor* Hold)
 }
 
 // 2026.12.05 李奕勋 start
+/** @brief 現状維持の項目を除き、実際の書き込みが必要か確認する。 */
 bool LeeClimbSurfaceBake::FMigrationPlan::NeedsChanges() const
 {
 	//if (!bValid || !bPlaneXResolved)
@@ -1495,6 +1552,7 @@ bool LeeClimbSurfaceBake::FMigrationPlan::NeedsChanges() const
 	return false;
 }
 
+/** @brief レベルを変更せずに各ホールドの投影元と目標深度を整理する。 */
 bool LeeClimbSurfaceBake::BuildLevelPlan(UWorld* World, const bool bForceRebakeAll, const bool bPreferSavedGeometry, FMigrationPlan& OutPlan)
 {
 	OutPlan = FMigrationPlan();
@@ -1621,6 +1679,7 @@ bool LeeClimbSurfaceBake::BuildLevelPlan(UWorld* World, const bool bForceRebakeA
 	return true;
 }
 
+/** @brief 計画に従って必要な面だけを書き換え、結果をホールドごとに集計する。 */
 bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEditor::FLeeGripPlaneMigrateResult& OutResult)
 {
 	OutResult = LeeMapEditor::FLeeGripPlaneMigrateResult();
@@ -1779,6 +1838,7 @@ bool LeeClimbSurfaceBake::CommitLevelPlan(const FMigrationPlan& InPlan, LeeMapEd
 //	return true;
 //}
 
+/** @brief 明示的な所属のないホールドだけで保存済みの深度を集計する。 */
 bool LeeClimbSurfaceBake::ResolveDefaultBlockPlaneX(ULevel* Level, double& OutPlaneX, FString& OutSource, int32& OutHoldCount)
 {
 	OutPlaneX = 0.0;
@@ -1790,6 +1850,7 @@ bool LeeClimbSurfaceBake::ResolveDefaultBlockPlaneX(ULevel* Level, double& OutPl
 		return false;
 	}
 
+	/** @brief 近い深度ごとに既定ブロックのホールドを集計する投票項目。 */
 	struct FPlaneXEntry
 	{
 		double PlaneX = 0.0; //!< 平面 X（cm）
@@ -1857,6 +1918,7 @@ bool LeeClimbSurfaceBake::ResolveDefaultBlockPlaneX(ULevel* Level, double& OutPl
 // 2026.12.05 李奕勋 end
 
 // 2026.12.05 李奕勋 start
+/** @brief 所属指定の有無でマーカーの深度と既定ブロックの深度を使い分ける。 */
 bool LeeClimbSurfaceBake::ResolveHoldPlaneX(AActor* Hold, double& OutPlaneX, FString& OutSource)
 {
 	OutPlaneX = 0.0;
@@ -1890,6 +1952,7 @@ bool LeeClimbSurfaceBake::ResolveHoldPlaneX(AActor* Hold, double& OutPlaneX, FSt
 	return true;
 }
 
+/** @brief 切り出した岩面の頂点から代表となる X 座標を推定する。 */
 bool LeeClimbSurfaceBake::TryReadRepresentativeRockX(AActor* Hold, double& OutPlaneX, FString& OutSource)
 {
 	OutPlaneX = 0.0;
@@ -1929,6 +1992,7 @@ bool LeeClimbSurfaceBake::TryReadRepresentativeRockX(AActor* Hold, double& OutPl
 }
 // 2026.12.05 李奕勋 end
 
+/** @brief 保存された平面からワールド X 座標を取り出す。 */
 bool LeeClimbSurfaceBake::GetStoredPlaneX(AActor* Hold, double& OutPlaneX)
 {
 	OutPlaneX = 0.0;
@@ -1947,6 +2011,7 @@ bool LeeClimbSurfaceBake::GetStoredPlaneX(AActor* Hold, double& OutPlaneX)
 	return false;
 }
 
+/** @brief 焼き込み面の中から固定深度を示すタグの付いた部品を選ぶ。 */
 UProceduralMeshComponent* LeeClimbSurfaceBake::FindPlane(AActor* Hold)
 {
 	TArray<UProceduralMeshComponent*> SurfaceComps;
@@ -1961,6 +2026,7 @@ UProceduralMeshComponent* LeeClimbSurfaceBake::FindPlane(AActor* Hold)
 	return nullptr;
 }
 
+/** @brief 登攀面の三角形をワールド座標の頂点列として読み戻す。 */
 bool LeeClimbSurfaceBake::ReadPlaneWorldTriangles(AActor* Hold, TArray<FVector>& OutWorldVertices)
 {
 	OutWorldVertices.Reset();
@@ -1968,3 +2034,4 @@ bool LeeClimbSurfaceBake::ReadPlaneWorldTriangles(AActor* Hold, TArray<FVector>&
 	return IsQueryableSurface(Plane) && ReadSectionWorldTriangles(Plane, OutWorldVertices);
 }
 // 2026.12.05 李奕勋 end
+// 2026.12.18 李奕勋 end

@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/UI/LeeResultWidget.h"
 
 #include "Components/Button.h"
@@ -78,6 +79,7 @@ TSharedRef<SWidget> ULeeResultWidget::RebuildWidget()
 */
 // 2026.12.11 李奕勋 end
 
+/** @brief タイトルボタンに操作とフォーカスを設定して結果を再表示する。 */
 void ULeeResultWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
@@ -90,6 +92,7 @@ void ULeeResultWidget::NativeConstruct()
 	SetResult(ResultSeconds, ResultFallCount);
 }
 
+/** @brief 画面を閉じる際にタイトルボタンの購読を解除する。 */
 void ULeeResultWidget::NativeDestruct()
 {
 	if (Btn_ReturnToTitle)
@@ -99,6 +102,7 @@ void ULeeResultWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+/** @brief クリア時間と負数を除いた落下回数を保持して表示する。 */
 void ULeeResultWidget::SetResult(float Seconds, int32 FallCount)
 {
 	ResultSeconds = Seconds;
@@ -119,6 +123,7 @@ void ULeeResultWidget::SetResult(float Seconds, int32 FallCount)
 	}
 }
 
+/** @brief 有限な秒数を整数範囲に収め、小数部を切り捨てて分秒に分ける。 */
 FText ULeeResultWidget::FormatTimeMMSS(float Seconds)
 {
 	const double ValidSeconds = FMath::IsFinite(Seconds) ? FMath::Clamp<double>(Seconds, 0.0, MAX_int32) : 0.0;
@@ -126,6 +131,7 @@ FText ULeeResultWidget::FormatTimeMMSS(float Seconds)
 	return FText::AsCultureInvariant(FString::Printf(TEXT("%02d:%02d"), WholeSeconds / 60, WholeSeconds % 60));
 }
 
+/** @brief タイトル用レベルの参照が設定されている場合に移動する。 */
 void ULeeResultWidget::ReturnToTitle()
 {
 	if (!TitleLevelAsset.IsNull())
@@ -133,3 +139,4 @@ void ULeeResultWidget::ReturnToTitle()
 		UGameplayStatics::OpenLevelBySoftObjectPtr(this, TitleLevelAsset);
 	}
 }
+// 2026.12.18 李奕勋 end

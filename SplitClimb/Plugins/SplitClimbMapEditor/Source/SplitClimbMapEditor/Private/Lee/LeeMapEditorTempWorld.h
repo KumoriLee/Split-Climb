@@ -1,4 +1,5 @@
 ﻿#pragma once
+// 2026.12.18 李奕勋 start
 
 #include "CoreMinimal.h"
 
@@ -18,9 +19,12 @@ public:
 	/** @brief 一時ワールドをエンジンから切り離して破棄する。 */
 	~FLeeMapEditorTempWorldScope();
 
+	/** @brief 所有する一時ワールドを二重に破棄しないようコピーを禁止する。 */
 	FLeeMapEditorTempWorldScope(const FLeeMapEditorTempWorldScope&) = delete;
+	/** @brief 一時ワールドの所有権が重複しないよう代入を禁止する。 */
 	FLeeMapEditorTempWorldScope& operator=(const FLeeMapEditorTempWorldScope&) = delete;
 
+	/// @return 生成した一時ワールド。失敗時は nullptr。
 	/** @brief 生成した一時ワールドを返す（失敗時は nullptr）。 */
 	UWorld* GetWorld() const { return World; }
 
@@ -28,3 +32,4 @@ private:
 	/** @brief 保持する一時ワールド。 */
 	UWorld* World = nullptr;
 };
+// 2026.12.18 李奕勋 end

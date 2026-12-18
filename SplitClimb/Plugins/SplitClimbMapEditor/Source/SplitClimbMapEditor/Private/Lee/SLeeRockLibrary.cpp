@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/SLeeRockLibrary.h"
 
 #include "Lee/LeeMapEditorTool.h"
@@ -38,15 +39,23 @@
 
 namespace
 {
+	/** @brief 個人用の素材一覧を保存する設定セクション。 */
 	const TCHAR* const LibrarySection = TEXT("RockLibrary");
+	/** @brief 登録順に素材パスを保存する配列キー。 */
 	const TCHAR* const AssetPathsKey = TEXT("AssetPaths");
+	/** @brief 初回起動と意図的に空にした一覧を区別するキー。 */
 	const TCHAR* const InitializedKey = TEXT("Initialized");
 
+	/** @brief 未解決のパスも一覧に残せる素材行。 */
 	struct FRockRow
 	{
+		/** @brief 保存対象となるアセットのパス。 */
 		FString Path;
+		/** @brief 一覧に表示するメッシュ名。 */
 		FString Name;
+		/** @brief ドラッグ時などに使用するアセット情報。 */
 		FAssetData Asset;
+		/** @brief 解決できた素材のプレビュー画像。 */
 		TSharedPtr<FAssetThumbnail> Thumbnail;
 	};
 
@@ -59,6 +68,11 @@ namespace
 		SLATE_BEGIN_ARGS(SLeeRockLibrary) {}
 		SLATE_END_ARGS()
 
+		/**
+		 * @brief 保存したパスを読み込み、検索・登録・分類操作を備えた素材一覧を構築する。
+		 * @param InArgs ウィジェット構築時の引数。
+		 * @param InTool 配置状態を共有する編集ツール。
+		 */
 		void Construct(const FArguments& InArgs, const TSharedRef<FLeeMapEditorTool>& InTool)
 		{
 			Tool = InTool;
@@ -241,6 +255,8 @@ namespace
 			RefreshList();
 		}
 
+		/// @param Path 登録したメッシュのアセットパス。
+		/// @return 参照が解決できない場合も元のパスを保持する行。
 		/** @brief パスを解決し、未解決の場合は再指定できる行を生成する。 */
 		FRockRowPtr MakeRow(const FString& Path) const
 		{
@@ -258,6 +274,12 @@ namespace
 			return Row;
 		}
 
+		/**
+		 * @brief ドラッグ配置と分類変更に対応する素材行を組み立てる。
+		 * @param Row 操作対象の素材行。
+		 * @param Owner 行を表示する親リスト。
+		 * @return 一覧の一行分の表示と操作。
+		 */
 		TSharedRef<ITableRow> GenerateRow(FRockRowPtr Row, const TSharedRef<STableViewBase>& Owner)
 		{
 			const FText Name = FText::FromString(Row->Name.IsEmpty() ? Row->Path : Row->Name);
@@ -323,11 +345,16 @@ namespace
 				];
 		}
 
+		/**
+		 * @brief 登録または差し替えに使う候補を更新する。
+		 * @param Asset 登録候補のアセット情報。
+		 */
 		void CandidateChanged(const FAssetData& Asset)
 		{
 			Candidate = Asset;
 		}
 
+		/// @return 入力の処理結果を Slate に返す応答。
 		/** @brief コンテンツブラウザで選択した単一メッシュを候補にする。 */
 		FReply PickBrowserSelection()
 		{
@@ -353,12 +380,17 @@ namespace
 			return FReply::Handled();
 		}
 
+		/**
+		 * @brief 検索語を更新して表示行を絞り込む。
+		 * @param Text 絞り込みに使う検索文字列。
+		 */
 		void FilterChanged(const FText& Text)
 		{
 			Filter = Text.ToString();
 			RefreshList();
 		}
 
+		/** @brief 保存順を保ったままパスに検索語を含む行を再表示する。 */
 		void RefreshList()
 		{
 			VisibleRows = Rows.FilterByPredicate([this](const FRockRowPtr& Row)
@@ -373,18 +405,28 @@ namespace
 			Status = FText::Format(LOCTEXT("Count", "显示 {0} / {1} 项"), VisibleRows.Num(), Rows.Num());
 		}
 
+		/**
+		 * @brief 素材一覧の現在の選択を調べる。
+		 * @return 選択中の先頭行。未選択なら nullptr。
+		 */
 		FRockRowPtr Selected() const
 		{
 			const TArray<FRockRowPtr> SelectedItems = List->GetSelectedItems();
 			return SelectedItems.IsEmpty() ? nullptr : SelectedItems[0];
 		}
 
+		/**
+		 * @brief 選択行の素材を表示や配置に使用できるか調べる。
+		 * @return 選択行とサムネイルが有効なら true。
+		 */
 		bool CanUseSelection() const
 		{
 			const FRockRowPtr Row = Selected();
 			return Row && Row->Thumbnail.IsValid();
 		}
 
+		/// @param NextRows 変更後の登録順で並べた素材行。
+		/// @param SelectAfterSave 保存成功後に選択する行。未指定なら選択しない。
 		/** @brief 成功した保存だけを一覧へ反映する。 */
 		void SaveRows(TArray<FRockRowPtr> NextRows, const FRockRowPtr& SelectAfterSave = nullptr)
 		{
@@ -412,9 +454,22 @@ namespace
 			}
 		}
 
+		/**
+		 * @brief 候補を素材一覧の末尾へ追加する。
+		 * @return 入力の処理結果を Slate に返す応答。
+		 */
 		FReply AddMesh() { return StoreCandidate(INDEX_NONE); }
+		/**
+		 * @brief 選択行を現在の候補に差し替える。
+		 * @return 入力の処理結果を Slate に返す応答。
+		 */
 		FReply ReplaceMesh() { return StoreCandidate(Rows.IndexOfByKey(Selected())); }
 
+		/**
+		 * @brief 重複や無効な候補を除外し、一覧の変更を保存する。
+		 * @param ReplaceIndex 置換する行の添字。INDEX_NONE なら追加。
+		 * @return 入力の処理結果を Slate に返す応答。
+		 */
 		FReply StoreCandidate(int32 ReplaceIndex)
 		{
 			const FString Path = Candidate.GetObjectPathString();
@@ -443,6 +498,10 @@ namespace
 			return FReply::Handled();
 		}
 
+		/**
+		 * @brief 選択した登録を素材一覧から外す。
+		 * @return 入力の処理結果を Slate に返す応答。
+		 */
 		FReply RemoveMesh()
 		{
 			if (const FRockRowPtr Row = Selected())
@@ -454,6 +513,10 @@ namespace
 			return FReply::Handled();
 		}
 
+		/**
+		 * @brief 選択行のメッシュをアセットエディタで開く。
+		 * @return 入力の処理結果を Slate に返す応答。
+		 */
 		FReply OpenMesh()
 		{
 			if (const FRockRowPtr Row = Selected(); Row && GEditor)
@@ -515,6 +578,7 @@ namespace
 		// 2026.12.05 李奕勋 end
 
 		// 2026.12.11 Lee start
+		/// @return 既定分類を選択するメニュー。
 		/** @brief 未登録メッシュの既定分類メニューを生成する。 */
 		TSharedRef<SWidget> MakeDefaultKindMenu()
 		{
@@ -547,6 +611,8 @@ namespace
 			return MenuBuilder.MakeWidget();
 		}
 
+		/// @param Row 操作対象の素材行。
+		/// @return 指定した行の分類メニュー。
 		/** @brief 素材行ごとの分類選択メニューを生成する。 */
 		TSharedRef<SWidget> MakeRowKindMenu(const FRockRowPtr& Row)
 		{
@@ -588,21 +654,32 @@ namespace
 		}
 		// 2026.12.11 Lee end
 
+		/** @brief 装飾配置の対象を受け渡す共有ツール。 */
 		TSharedPtr<FLeeMapEditorTool> Tool;
+		/** @brief 素材一覧の縮小画像を管理する共有プール。 */
 		TSharedPtr<FAssetThumbnailPool> ThumbnailPool;
+		/** @brief 検索条件にかかわらず保持する登録順の全行。 */
 		TArray<FRockRowPtr> Rows;
+		/** @brief 検索条件を満たして一覧に表示する行。 */
 		TArray<FRockRowPtr> VisibleRows;
+		/** @brief 選択と行の再描画を管理するリスト。 */
 		TSharedPtr<SListView<FRockRowPtr>> List;
+		/** @brief プロジェクトの保存領域にある個人用設定ファイル。 */
 		FString ConfigPath;
+		/** @brief パスの部分一致検索に使う文字列。 */
 		FString Filter;
+		/** @brief 追加または置換の対象となるアセット。 */
 		FAssetData Candidate;
+		/** @brief 直近の操作結果や入力エラーの表示文。 */
 		FText Status;
 	};
 }
 
+/** @brief 共有ツールに接続した岩壁素材の選択画面を生成する。 */
 TSharedRef<SWidget> MakeLeeRockLibrary(const TSharedRef<FLeeMapEditorTool>& Tool)
 {
 	return SNew(SLeeRockLibrary, Tool);
 }
 
 #undef LOCTEXT_NAMESPACE
+// 2026.12.18 李奕勋 end

@@ -1,4 +1,5 @@
 ﻿#include "Lee/LeeMapEditorMode.h"
+// 2026.12.18 李奕勋 start
 
 #include "Lee/LeeSplitClimbMapEditorModule.h"
 #include "Lee/LeeMapEditorTool.h"
@@ -6,12 +7,14 @@
 #include "EditorViewportClient.h"
 #include "InputCoreTypes.h"
 
+/** @brief モジュールから配置パネルと共用するツールを取得する。 */
 FLeeMapEditorMode::FLeeMapEditorMode()
 	: FEdMode()
 {
 	Tool = GetLeeSplitClimbMapEditorTool();
 }
 
+/** @brief 共有ツールにビューポート操作の開始を通知する。 */
 void FLeeMapEditorMode::Enter()
 {
 	FEdMode::Enter();
@@ -21,6 +24,7 @@ void FLeeMapEditorMode::Enter()
 	}
 }
 
+/** @brief 共有ツールにモード終了を通知して標準の終了処理に戻る。 */
 void FLeeMapEditorMode::Exit()
 {
 	// モード退出時はプレビューと拾取状態を取り消す（パラメータは保持される）
@@ -31,6 +35,7 @@ void FLeeMapEditorMode::Exit()
 	FEdMode::Exit();
 }
 
+/** @brief 配置ツールで扱わないクリックを標準の選択処理に渡す。 */
 bool FLeeMapEditorMode::HandleClick(FEditorViewportClient* InViewportClient, HHitProxy* InHitProxy, const FViewportClick& InClick)
 {
 	if (Tool.IsValid() && Tool->HandleViewportClick(InViewportClient, InHitProxy, InClick))
@@ -40,6 +45,7 @@ bool FLeeMapEditorMode::HandleClick(FEditorViewportClient* InViewportClient, HHi
 	return FEdMode::HandleClick(InViewportClient, InHitProxy, InClick);
 }
 
+/** @brief ブロック操作を優先し、配置の開始・終了と取消を振り分ける。 */
 bool FLeeMapEditorMode::InputKey(FEditorViewportClient* InViewportClient, FViewport* InViewport, FKey InKey, EInputEvent InEvent)
 {
 	if (Tool.IsValid() && InViewportClient != nullptr && InViewport != nullptr)
@@ -84,6 +90,7 @@ bool FLeeMapEditorMode::InputKey(FEditorViewportClient* InViewportClient, FViewp
 	return FEdMode::InputKey(InViewportClient, InViewport, InKey, InEvent);
 }
 
+/** @brief マウス移動をブロックの調整または配置プレビューに渡す。 */
 bool FLeeMapEditorMode::MouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY)
 {
 	if (Tool.IsValid())
@@ -100,6 +107,7 @@ bool FLeeMapEditorMode::MouseMove(FEditorViewportClient* InViewportClient, FView
 	return FEdMode::MouseMove(InViewportClient, InViewport, InMouseX, InMouseY);
 }
 
+/** @brief マウス捕捉中もドラッグ先に応じてプレビューを更新する。 */
 bool FLeeMapEditorMode::CapturedMouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY)
 {
 	if (Tool.IsValid())
@@ -115,6 +123,7 @@ bool FLeeMapEditorMode::CapturedMouseMove(FEditorViewportClient* InViewportClien
 	return false;
 }
 
+/** @brief エディタモードのフレーム更新を処理する。 */
 void FLeeMapEditorMode::Tick(FEditorViewportClient* InViewportClient, float DeltaTime)
 {
 	FEdMode::Tick(InViewportClient, DeltaTime);
@@ -128,6 +137,7 @@ void FLeeMapEditorMode::Tick(FEditorViewportClient* InViewportClient, float Delt
 	// 2026.12.10 Lee end
 }
 
+/** @brief 配置候補と測定用の補助図形をワールドに描く。 */
 void FLeeMapEditorMode::Render(const FSceneView* InView, FViewport* InViewport, FPrimitiveDrawInterface* PDI)
 {
 	FEdMode::Render(InView, InViewport, PDI);
@@ -137,6 +147,7 @@ void FLeeMapEditorMode::Render(const FSceneView* InView, FViewport* InViewport, 
 	}
 }
 
+/** @brief 画面座標で表示する配置情報を共有ツールに描画させる。 */
 void FLeeMapEditorMode::DrawHUD(FEditorViewportClient* InViewportClient, FViewport* InViewport, const FSceneView* InView, FCanvas* Canvas)
 {
 	FEdMode::DrawHUD(InViewportClient, InViewport, InView, Canvas);
@@ -146,6 +157,7 @@ void FLeeMapEditorMode::DrawHUD(FEditorViewportClient* InViewportClient, FViewpo
 	}
 }
 
+/** @brief ツールのドラッグと標準のマウス追跡が競合するか判定する。 */
 bool FLeeMapEditorMode::DisallowMouseDeltaTracking() const
 {
 	// プレビュー中・拾取中・区块伸縮ドラッグ中はマーキー選択を抑止し、左ドラッグをツール操作に使う
@@ -155,13 +167,16 @@ bool FLeeMapEditorMode::DisallowMouseDeltaTracking() const
 	// 2026.12.10 Lee end
 }
 
+/** @brief 配置中は標準の変換ギズモを使わない。 */
 bool FLeeMapEditorMode::UsesTransformWidget() const
 {
 	// ギズモは使用しない（数値パネルで操作する）
 	return false;
 }
 
+/** @brief 指定の変換モードでも独自の配置操作を優先する。 */
 bool FLeeMapEditorMode::UsesTransformWidget(UE::Widget::EWidgetMode CheckMode) const
 {
 	return false;
 }
+// 2026.12.18 李奕勋 end
