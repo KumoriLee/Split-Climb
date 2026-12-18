@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/Component/LeeNarrativeComponent.h"
 
 #include "Components/AudioComponent.h"
@@ -12,10 +13,13 @@ DEFINE_LOG_CATEGORY_STATIC(LogLeeNarrative, Log, All);
 
 namespace
 {
+	/** @brief 再生待ちとして保持できる行数の上限。 */
 	constexpr int32 MaxPendingRows = 2;
+	/** @brief 字幕の送りに使用する最短表示秒数。 */
 	constexpr float MinSubtitleSeconds = 0.1f;
 }
 
+/** @brief 台詞テーブルと再生間隔を切り替えて以前の再生状態を初期化する。 */
 void ULeeNarrativeComponent::Configure(UDataTable* InTable, float MinIntervalSeconds)
 {
 	StopPlayback();
@@ -35,6 +39,7 @@ void ULeeNarrativeComponent::Configure(UDataTable* InTable, float MinIntervalSec
 	LastStartTime = 0.0;
 }
 
+/** @brief クリア時の優先処理、割り込み条件、待ち行列への登録を振り分ける。 */
 void ULeeNarrativeComponent::Trigger(const FLeeNarrativeEventContext& Context)
 {
 	const UWorld* World = GetWorld();
@@ -97,12 +102,16 @@ void ULeeNarrativeComponent::Trigger(const FLeeNarrativeEventContext& Context)
 
 // 2026.12.10 李奕勋 start
 // FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context, double Now) const
+/** @brief 対象別の候補を絞り、順序指定のあるグループでは未予約の次行を選ぶ。 */
 FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context, double Now,
 	TOptional<FPlaybackGroup>& OutOrderedGroup) const
 {
+	/** @brief 順序指定の有無と行名で候補を整列するための項目。 */
 	struct FSequenceRow
 	{
+		/** @brief テーブル内で一意な台詞の行名。 */
 		FName Name;
+		/** @brief 再生順。負値は順序指定なし。 */
 		int32 Order;
 	};
 
@@ -166,6 +175,7 @@ FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context
 		/** @brief 待機中の行を仮の順序として扱い、再生した行だけを履歴に確定する。 */
 		const int32 LastPendingIndex = FindLastPendingIndex(Group);
 		const FName* LastStarted = LastStartedRowsByGroup.Find(Group);
+		/** @brief 同じグループの予約が残っていれば、再生履歴よりも最後の予約を優先して続きを探す。 */
 		const FName PreviousRow = LastPendingIndex == INDEX_NONE
 			? (LastStarted ? *LastStarted : NAME_None)
 			: PendingRows[LastPendingIndex].Name;
@@ -189,11 +199,13 @@ FName ULeeNarrativeComponent::SelectRow(const FLeeNarrativeEventContext& Context
 	return Candidates.IsEmpty() ? NAME_None : Candidates[FMath::RandHelper(Candidates.Num())];
 }
 
+/** @brief 同じ行が既に再生待ちか調べる。 */
 bool ULeeNarrativeComponent::IsRowPending(FName RowName) const
 {
 	return PendingRows.ContainsByPredicate([RowName](const FPendingRow& Row) { return Row.Name == RowName; });
 }
 
+/** @brief 同じ順序グループで最後に並んでいる行を探す。 */
 int32 ULeeNarrativeComponent::FindLastPendingIndex(const FPlaybackGroup& Group) const
 {
 	return PendingRows.FindLastByPredicate([&Group](const FPendingRow& Row)
@@ -203,6 +215,7 @@ int32 ULeeNarrativeComponent::FindLastPendingIndex(const FPlaybackGroup& Group) 
 }
 // 2026.12.10 李奕勋 end
 
+/** @brief 現在の台詞テーブルから指定行を参照する。 */
 const FLeeVoiceSubtitleRow* ULeeNarrativeComponent::FindRow(FName RowName) const
 {
 	return NarrativeTable && !RowName.IsNone()
@@ -210,6 +223,7 @@ const FLeeVoiceSubtitleRow* ULeeNarrativeComponent::FindRow(FName RowName) const
 		: nullptr;
 }
 
+/** @brief 音声か字幕があり、回数制限と再生間隔を満たすか確認する。 */
 bool ULeeNarrativeComponent::CanPlayRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now) const
 {
 	if (!Row.VoiceSound && Row.Subtitles.IsEmpty())
@@ -224,6 +238,7 @@ bool ULeeNarrativeComponent::CanPlayRow(FName RowName, const FLeeVoiceSubtitleRo
 
 // 2026.12.10 李奕勋 start
 // void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority)
+/** @brief 同一グループの順番を保ちつつ優先度と空き枠に応じて予約する。 */
 void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority, const TOptional<FPlaybackGroup>& OrderedGroup)
 {
 	// if (PendingRows.ContainsByPredicate([RowName](const FPendingRow& Row) { return Row.Name == RowName; }))
@@ -234,6 +249,7 @@ void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority, const TOptio
 
 	const int32 LowerPriorityIndex = PendingRows.IndexOfByPredicate(
 		[Priority](const FPendingRow& Row) { return Row.Priority < Priority; });
+	/** @brief 優先度で仮の位置を決めた後、同じグループの先行行を追い越さない位置まで下げる。 */
 	int32 InsertIndex = LowerPriorityIndex == INDEX_NONE ? PendingRows.Num() : LowerPriorityIndex;
 	if (OrderedGroup.IsSet())
 	{
@@ -262,6 +278,7 @@ void ULeeNarrativeComponent::Enqueue(FName RowName, int32 Priority, const TOptio
 }
 // 2026.12.10 李奕勋 end
 
+/** @brief 全体の再生間隔を待ち、条件を満たさなくなった予約を飛ばす。 */
 void ULeeNarrativeComponent::TryStartPending()
 {
 	UWorld* World = GetWorld();
@@ -305,6 +322,7 @@ void ULeeNarrativeComponent::TryStartPending()
 
 // 2026.12.10 李奕勋 start
 // void ULeeNarrativeComponent::StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now)
+/** @brief 再生履歴を確定し、音声と字幕をそれぞれ開始する。 */
 void ULeeNarrativeComponent::StartRow(FName RowName, const FLeeVoiceSubtitleRow& Row, double Now,
 	const TOptional<FPlaybackGroup>& OrderedGroup)
 // 2026.12.10 李奕勋 end
@@ -365,6 +383,7 @@ void ULeeNarrativeComponent::StartRow(FName RowName, const FLeeVoiceSubtitleRow&
 	FinishRowIfReady();
 }
 
+/** @brief 次の字幕の表示期限を設定し、末尾では表示を解除する。 */
 void ULeeNarrativeComponent::AdvanceSubtitle()
 {
 	if (ActiveSubtitles.IsValidIndex(NextSubtitleIndex))
@@ -388,6 +407,7 @@ void ULeeNarrativeComponent::AdvanceSubtitle()
 	FinishRowIfReady();
 }
 
+/** @brief 現在の音声の停止通知だけを受け付けて音源を解放する。 */
 void ULeeNarrativeComponent::HandleVoicePlayStateChanged(const UAudioComponent* ChangedVoice, EAudioComponentPlayState PlayState)
 {
 	if (VoiceComponent.Get() != ChangedVoice || PlayState != EAudioComponentPlayState::Stopped)
@@ -403,6 +423,7 @@ void ULeeNarrativeComponent::HandleVoicePlayStateChanged(const UAudioComponent* 
 	FinishRowIfReady();
 }
 
+/** @brief 音声の有無が変化した時だけ音量制御側に通知する。 */
 void ULeeNarrativeComponent::SetVoiceActive(bool bActive)
 {
 	if (bVoiceActive != bActive)
@@ -412,8 +433,10 @@ void ULeeNarrativeComponent::SetVoiceActive(bool bActive)
 	}
 }
 
+/** @brief 字幕と音声の両方が終了してから次の予約へ進む。 */
 void ULeeNarrativeComponent::FinishRowIfReady()
 {
+	/** @brief 音声と字幕のどちらが先に終わっても、もう一方が残る間は行を切り替えない。 */
 	if (bPlayingRow && !bSubtitleVisible && !VoiceComponent)
 	{
 		bPlayingRow = false;
@@ -422,6 +445,7 @@ void ULeeNarrativeComponent::FinishRowIfReady()
 	}
 }
 
+/** @brief タイマーと音声の通知を解除して残った字幕を閉じる。 */
 void ULeeNarrativeComponent::StopPlayback()
 {
 	if (UWorld* World = GetWorld())
@@ -447,6 +471,7 @@ void ULeeNarrativeComponent::StopPlayback()
 	}
 }
 
+/** @brief 新しい再生を抑止して進行中の演出を終了する。 */
 void ULeeNarrativeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bEndingPlay = true;
@@ -456,3 +481,4 @@ void ULeeNarrativeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Configure(nullptr, 0.0f);
 	Super::EndPlay(EndPlayReason);
 }
+// 2026.12.18 李奕勋 end

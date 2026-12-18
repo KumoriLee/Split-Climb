@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #pragma once
 
 #include "CoreMinimal.h"
@@ -26,13 +27,18 @@ class FLeeSplitClimbMapEditorModule : public IModuleInterface
 {
 public:
 	//~ IModuleInterface
+	/** @brief モード、タブ、配置カテゴリと各種通知の購読を登録する。 */
 	virtual void StartupModule() override;
+	/** @brief 登録したエディタ機能と通知を解除して共有ツールを解放する。 */
 	virtual void ShutdownModule() override;
 
+	/// @return モジュールが所有する編集ツールへの共有参照。
 	/** @brief ツール実体（配置状態・パラメータの保持者）を返す。 */
 	TSharedRef<FLeeMapEditorTool> GetTool() const;
 
 private:
+	/// @param InSpawnArgs タブを開いた時の生成引数。
+	/// @return マップ編集パネルを格納したタブ。
 	/** @brief パネルタブを生成する。 */
 	TSharedRef<SDockTab> SpawnPanelTab(const FSpawnTabArgs& InSpawnArgs);
 
@@ -54,9 +60,13 @@ private:
 	// 2026.12.11 Lee end
 
 	// 2026.11.25 Lee start
+	/// @param World 対象マップのワールド。
+	/// @param TickType このフレームの更新種別。
+	/// @param DeltaSeconds 前回の更新からの経過秒数。
 	/** @brief PIE ワールドのポストアクタ tick で抓点デバッグ補助輪の描画を行う。 */
 	void HandleWorldPostActorTick(UWorld* World, ELevelTick TickType, float DeltaSeconds);
 
+	/// @param World 対象マップのワールド。
 	/** @brief クエリ可能な抓点（BP_ClimbHold 生成クラスとその子クラス）の正面へ補助輪を描画する。 */
 	void DrawGrabHoldDebug(UWorld* World);
 	// 2026.11.25 Lee end
@@ -97,5 +107,7 @@ private:
 	// 2026.12.11 Lee end
 };
 
+/// @return パネルとモードが共有するツールへの参照。
 /** @brief モジュールの共有ツール実体を取得する（モード生成時に使用）。 */
 SPLITCLIMBMAPEDITOR_API TSharedRef<FLeeMapEditorTool> GetLeeSplitClimbMapEditorTool();
+// 2026.12.18 李奕勋 end

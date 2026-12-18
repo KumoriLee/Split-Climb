@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/SLeeMapEditorPanel.h"
 // 2026.12.17 Lee start
 #include "Lee/SLeeTowerPanel.h"
@@ -61,6 +62,8 @@ namespace
 	// 2026.12.10 Lee end
 	// 2026.12.09 李奕勋 end
 
+	/// @param InText 見出しに表示する文言。
+	/// @return 区切りに使用する見出し。
 	/** @brief 区切り見出しテキストを生成する。 */
 	TSharedRef<SWidget> MakeSectionHeader(const FText& InText)
 	{
@@ -70,6 +73,7 @@ namespace
 	}
 
 	// 2026.12.11 Lee start
+	/// @return 編集用ワールド。利用できなければ nullptr。
 	/** @brief 現在編集中のエディタワールドを安全に取得する。 */
 	UWorld* GetPanelEditorWorldSafe()
 	{
@@ -88,6 +92,10 @@ namespace
 	}
 	// 2026.12.11 Lee end
 
+	/// @param InLabel 項目名の表示テキスト。
+	/// @param InSpinBox 値を調整する数値入力欄。
+	/// @param InUnit 数値に添える単位。
+	/// @return ラベルと数値入力欄を並べた行。
 	/** @brief ラベル付きスピンボックス行を生成する。 */
 	TSharedRef<SWidget> MakeSpinBoxRow(const FText& InLabel, const TSharedRef<SSpinBox<double>>& InSpinBox, const FText& InUnit)
 	{
@@ -138,6 +146,7 @@ namespace
 	// 2026.12.10 Lee end
 }
 
+/** @brief 配置、測定、分類の操作欄を組み立てて選択変更の監視を開始する。 */
 void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapEditorTool> InTool)
 {
 	Tool = InTool;
@@ -988,6 +997,7 @@ void SLeeMapEditorPanel::Construct(const FArguments& InArgs, TSharedRef<FLeeMapE
 	RefreshHoldList();
 }
 
+/** @brief パネルが登録した選択変更の購読を解除する。 */
 SLeeMapEditorPanel::~SLeeMapEditorPanel()
 {
 	// 2026.12.11 Lee start
@@ -999,12 +1009,14 @@ SLeeMapEditorPanel::~SLeeMapEditorPanel()
 	}
 }
 
+/** @brief 定期的にツールの状態を取り込み、表示の変化を反映する。 */
 EActiveTimerReturnType SLeeMapEditorPanel::HandlePanelTick(double InCurrentTime, float InDeltaTime)
 {
 	UpdateDynamicText();
 	return EActiveTimerReturnType::Continue;
 }
 
+/** @brief プレビューの数値、測定結果と選択内容を表示欄に同期する。 */
 void SLeeMapEditorPanel::UpdateDynamicText()
 {
 	if (!Tool.IsValid())
@@ -1200,6 +1212,7 @@ void SLeeMapEditorPanel::UpdateDynamicText()
 	// 2026.12.11 Lee end
 }
 
+/** @brief レベルのホールドを読み直して一覧行を再構成する。 */
 void SLeeMapEditorPanel::RefreshHoldList()
 {
 	HoldRows.Reset();
@@ -1222,17 +1235,20 @@ void SLeeMapEditorPanel::RefreshHoldList()
 	}
 }
 
+/** @brief 手動更新ボタンからホールド一覧を再取得する。 */
 FReply SLeeMapEditorPanel::HandleRefreshList()
 {
 	RefreshHoldList();
 	return FReply::Handled();
 }
 
+/** @brief 配置入力を受け付ける状態と通常選択を切り替える。 */
 void SLeeMapEditorPanel::HandleArmToggled(ECheckBoxState NewState)
 {
 	Tool->SetArmed(NewState == ECheckBoxState::Checked);
 }
 
+/** @brief チェックされた配置種別に応じて操作欄を切り替える。 */
 void SLeeMapEditorPanel::HandlePlacementKindToggled(ECheckBoxState NewState, LeeMapEditor::ELeePlacementKind InKind)
 {
 	if (NewState == ECheckBoxState::Checked)
@@ -1242,6 +1258,7 @@ void SLeeMapEditorPanel::HandlePlacementKindToggled(ECheckBoxState NewState, Lee
 	UpdateDynamicText();
 }
 
+/** @brief 有効にした強度を次のホールド設定に反映する。 */
 void SLeeMapEditorPanel::HandleHoldTypeToggled(ECheckBoxState NewState, LeeMapEditor::ELeeHoldType InType)
 {
 	if (NewState == ECheckBoxState::Checked)
@@ -1251,42 +1268,50 @@ void SLeeMapEditorPanel::HandleHoldTypeToggled(ECheckBoxState NewState, LeeMapEd
 	UpdateDynamicText();
 }
 
+/** @brief 現在の強度に対応する標準寸法へ戻す。 */
 FReply SLeeMapEditorPanel::HandleRestorePreset()
 {
 	Tool->RestorePresetSize();
 	return FReply::Handled();
 }
 
+/** @brief 接線の横方向の移動量をプレビューに反映する。 */
 void SLeeMapEditorPanel::HandleOffsetUChanged(double InValue)
 {
 	Tool->SetOffsetU(InValue);
 }
 
+/** @brief 接線の縦方向の移動量をプレビューに反映する。 */
 void SLeeMapEditorPanel::HandleOffsetVChanged(double InValue)
 {
 	Tool->SetOffsetV(InValue);
 }
 
+/** @brief 面の法線を軸とする回転角を更新する。 */
 void SLeeMapEditorPanel::HandleAngleChanged(double InValue)
 {
 	Tool->SetAngleDeg(InValue);
 }
 
+/** @brief 面から法線方向へ離す距離を更新する。 */
 void SLeeMapEditorPanel::HandleOffsetNChanged(double InValue)
 {
 	Tool->SetOffsetN(InValue);
 }
 
+/** @brief プレビューの幅を変更する。 */
 void SLeeMapEditorPanel::HandleSizeXChanged(double InValue)
 {
 	Tool->SetSizeX(InValue);
 }
 
+/** @brief プレビューの厚みを変更する。 */
 void SLeeMapEditorPanel::HandleSizeYChanged(double InValue)
 {
 	Tool->SetSizeY(InValue);
 }
 
+/** @brief プレビューの高さを変更する。 */
 void SLeeMapEditorPanel::HandleSizeZChanged(double InValue)
 {
 	Tool->SetSizeZ(InValue);
@@ -1300,6 +1325,7 @@ void SLeeMapEditorPanel::HandleSizeZChanged(double InValue)
 //}
 // 2026.12.10 Lee end
 
+/** @brief 現在の配置種別に合わせてプレビューをレベルに反映する。 */
 FReply SLeeMapEditorPanel::HandleApply()
 {
 	// 2026.12.05 李奕勋 start
@@ -1336,6 +1362,7 @@ FReply SLeeMapEditorPanel::HandleApply()
 	return FReply::Handled();
 }
 
+/** @brief 未適用の配置プレビューを取り消す。 */
 FReply SLeeMapEditorPanel::HandleCancel()
 {
 	Tool->CancelPreview();
@@ -1343,6 +1370,7 @@ FReply SLeeMapEditorPanel::HandleCancel()
 	return FReply::Handled();
 }
 
+/** @brief 貼り付け先の岩をビューポートから選ぶ状態にする。 */
 FReply SLeeMapEditorPanel::HandlePickRock()
 {
 	Tool->SetPickMode(LeeMapEditor::ELeePickMode::Rock);
@@ -1350,6 +1378,7 @@ FReply SLeeMapEditorPanel::HandlePickRock()
 	return FReply::Handled();
 }
 
+/** @brief 対象ホールドをビューポートから選ぶ状態にする。 */
 FReply SLeeMapEditorPanel::HandlePickHold()
 {
 	Tool->SetPickMode(LeeMapEditor::ELeePickMode::Hold);
@@ -1367,6 +1396,7 @@ FReply SLeeMapEditorPanel::HandlePickHold()
 //}
 // 2026.12.10 Lee end
 
+/** @brief 手動指定した貼り付け先を解除する。 */
 FReply SLeeMapEditorPanel::HandleClearAttach()
 {
 	Tool->ClearAttachOverride();
@@ -1374,6 +1404,7 @@ FReply SLeeMapEditorPanel::HandleClearAttach()
 	return FReply::Handled();
 }
 
+/** @brief 測定用に指定した参照ホールドをすべて外す。 */
 FReply SLeeMapEditorPanel::HandleClearRefs()
 {
 	Tool->ClearSpecifiedRefs();
@@ -1381,6 +1412,7 @@ FReply SLeeMapEditorPanel::HandleClearRefs()
 	return FReply::Handled();
 }
 
+/** @brief ホールドの判定を検査して結果欄に反映する。 */
 FReply SLeeMapEditorPanel::HandleRunCheck()
 {
 	Tool->RunCheck();
@@ -1406,6 +1438,7 @@ FReply SLeeMapEditorPanel::HandleRunCheck()
 //}
 // 2026.12.10 Lee end
 
+/** @brief 測定対象を近傍から選ぶか手動で指定するかを切り替える。 */
 void SLeeMapEditorPanel::HandleRefModeSelected(FLeeRefModePtr InMode, ESelectInfo::Type InSelectInfo)
 {
 	if (InMode.IsValid())
@@ -1430,6 +1463,7 @@ void SLeeMapEditorPanel::HandleRefModeSelected(FLeeRefModePtr InMode, ESelectInf
 //}
 // 2026.12.10 Lee end
 
+/** @brief 参照先の選択方法をメニュー用の文言に変換する。 */
 TSharedRef<SWidget> SLeeMapEditorPanel::MakeRefModeOptionWidget(FLeeRefModePtr InMode)
 {
 	if (!InMode.IsValid())
@@ -1448,6 +1482,7 @@ TSharedRef<SWidget> SLeeMapEditorPanel::MakeRefModeOptionWidget(FLeeRefModePtr I
 //}
 // 2026.12.10 Lee end
 
+/** @brief 行に対応するホールドをビューポートで表示する。 */
 FReply SLeeMapEditorPanel::HandleLocateHoldClicked(FLeeHoldListRowPtr InRow)
 {
 	if (InRow.IsValid() && InRow->Actor.IsValid())
@@ -1457,6 +1492,7 @@ FReply SLeeMapEditorPanel::HandleLocateHoldClicked(FLeeHoldListRowPtr InRow)
 	return FReply::Handled();
 }
 
+/** @brief 行に対応する既存ホールドを編集対象として読み込む。 */
 FReply SLeeMapEditorPanel::HandleEditHoldClicked(FLeeHoldListRowPtr InRow)
 {
 	if (InRow.IsValid() && InRow->Actor.IsValid())
@@ -1467,6 +1503,7 @@ FReply SLeeMapEditorPanel::HandleEditHoldClicked(FLeeHoldListRowPtr InRow)
 	return FReply::Handled();
 }
 
+/** @brief チェック状態に応じて測定の参照先を追加または解除する。 */
 void SLeeMapEditorPanel::HandleRowReferenceToggled(ECheckBoxState NewState, FLeeHoldListRowPtr InRow)
 {
 	if (!InRow.IsValid() || !InRow->Actor.IsValid())
@@ -1484,6 +1521,7 @@ void SLeeMapEditorPanel::HandleRowReferenceToggled(ECheckBoxState NewState, FLee
 	UpdateDynamicText();
 }
 
+/** @brief ホールドの位置情報と編集・参照操作を一行にまとめる。 */
 TSharedRef<ITableRow> SLeeMapEditorPanel::OnGenerateHoldRow(FLeeHoldListRowPtr InRow, const TSharedRef<STableViewBase>& OwnerTable)
 {
 	const bool bIsReference = Tool->GetSpecifiedRefs().Contains(InRow->Actor.Get());
@@ -1559,6 +1597,7 @@ TSharedRef<ITableRow> SLeeMapEditorPanel::OnGenerateHoldRow(FLeeHoldListRowPtr I
 
 // 2026.12.01 李奕勋 start
 // 2026.12.05 李奕勋 start
+/** @brief 登攀面の重ね描きだけを切り替える。 */
 void SLeeMapEditorPanel::HandleGripPlaneVisibleToggled(ECheckBoxState NewState)
 {
 	// 表示専用のスイッチ。適用・烘焙・衝突には使わない
@@ -1599,6 +1638,7 @@ void SLeeMapEditorPanel::HandleGripPlaneVisibleToggled(ECheckBoxState NewState)
 // 2026.12.01 李奕勋 end
 
 // 2026.12.05 李奕勋 start
+/** @brief メニューを開いた時点のブロック一覧を選択肢にする。 */
 TSharedRef<SWidget> SLeeMapEditorPanel::MakeGripBlockMenu()
 {
 	// コンボを開くたびに現在の区块一覧を取得して作り直す
@@ -1639,12 +1679,14 @@ TSharedRef<SWidget> SLeeMapEditorPanel::MakeGripBlockMenu()
 	return MenuBuilder.MakeWidget();
 }
 
+/** @brief 選択したブロックに調整対象を切り替える。 */
 void SLeeMapEditorPanel::HandleGripBlockSelected(FGuid InId)
 {
 	Tool->SetActiveGripBlockId(InId);
 	UpdateDynamicText();
 }
 
+/** @brief 選択中のホールドから新しいブロックを作成する。 */
 FReply SLeeMapEditorPanel::HandleCreateGripBlockClicked()
 {
 	if (GripBlockFeedbackText.IsValid())
@@ -1658,6 +1700,7 @@ FReply SLeeMapEditorPanel::HandleCreateGripBlockClicked()
 	return FReply::Handled();
 }
 
+/** @brief 選択したホールドの所属を現在のブロックへ変更する。 */
 FReply SLeeMapEditorPanel::HandleMoveHoldsToBlockClicked()
 {
 	if (GripBlockFeedbackText.IsValid())
@@ -1671,6 +1714,7 @@ FReply SLeeMapEditorPanel::HandleMoveHoldsToBlockClicked()
 	return FReply::Handled();
 }
 
+/** @brief 入力を確定して登攀面のワールド X 座標を更新する。 */
 void SLeeMapEditorPanel::HandleGripPlaneDepthCommitted(double InValue, ETextCommit::Type InCommitType)
 {
 	// 2026.12.10 Lee start
@@ -1710,6 +1754,7 @@ void SLeeMapEditorPanel::HandleGripPlaneDepthCommitted(double InValue, ETextComm
 	UpdateDynamicText();
 }
 
+/** @brief 編集中のブロックから表示可能な深度を取得する。 */
 TOptional<double> SLeeMapEditorPanel::GetGripPlaneDepthValue() const
 {
 	// 2026.12.10 Lee start
@@ -1729,6 +1774,7 @@ TOptional<double> SLeeMapEditorPanel::GetGripPlaneDepthValue() const
 	// 2026.12.10 Lee end
 }
 
+/** @brief 現在のブロックで深度を編集できるか判定する。 */
 bool SLeeMapEditorPanel::IsGripPlaneDepthEnabled() const
 {
 	// 有効な明示区块（平面 X が確定済み）のときだけ入力を許可する
@@ -1737,6 +1783,7 @@ bool SLeeMapEditorPanel::IsGripPlaneDepthEnabled() const
 // 2026.12.05 李奕勋 end
 
 // 2026.12.10 Lee start
+/** @brief ドラッグ開始時の深度を一時値に取り込む。 */
 void SLeeMapEditorPanel::HandleGripPlaneDepthSliderBegin()
 {
 	if (!Tool.IsValid())
@@ -1747,6 +1794,7 @@ void SLeeMapEditorPanel::HandleGripPlaneDepthSliderBegin()
 	DraggingBlockDepthX = CachedGripBlockPlaneX.Get(0.0);
 }
 
+/** @brief 確定前の深度で平面をプレビューする。 */
 void SLeeMapEditorPanel::HandleGripPlaneDepthChanged(double InValue)
 {
 	if (!bDraggingBlockDepthSlider || !Tool.IsValid())
@@ -1757,6 +1805,7 @@ void SLeeMapEditorPanel::HandleGripPlaneDepthChanged(double InValue)
 	Tool->PreviewActiveGripBlockDepth(DraggingBlockDepthX);
 }
 
+/** @brief ドラッグ中の深度変更を一度だけ確定する。 */
 void SLeeMapEditorPanel::HandleGripPlaneDepthSliderEnd(double InValue)
 {
 	if (!Tool.IsValid())
@@ -1777,6 +1826,7 @@ void SLeeMapEditorPanel::HandleGripPlaneDepthSliderEnd(double InValue)
 	UpdateDynamicText();
 }
 
+/** @brief ドラッグ中の仮値または確定した深度を表示する。 */
 double SLeeMapEditorPanel::GetGripPlaneDepthSpinValue() const
 {
 	if (bDraggingBlockDepthSlider)
@@ -1786,6 +1836,7 @@ double SLeeMapEditorPanel::GetGripPlaneDepthSpinValue() const
 	return CachedGripBlockPlaneX.Get(0.0);
 }
 
+/** @brief 幅と高さのドラッグに使う初期寸法を保持する。 */
 void SLeeMapEditorPanel::HandleGripBlockSizeSliderBegin()
 {
 	if (!Tool.IsValid())
@@ -1797,6 +1848,7 @@ void SLeeMapEditorPanel::HandleGripBlockSizeSliderBegin()
 	DraggingBlockSize = CurrentSize.Get(FVector2D(200.0, 200.0));
 }
 
+/** @brief 高さを保ったまま幅の変更をプレビューする。 */
 void SLeeMapEditorPanel::HandleGripBlockWidthChanged(double InValue)
 {
 	if (!bDraggingBlockSizeSlider || !Tool.IsValid())
@@ -1807,6 +1859,7 @@ void SLeeMapEditorPanel::HandleGripBlockWidthChanged(double InValue)
 	Tool->PreviewActiveGripBlockSize(DraggingBlockSize);
 }
 
+/** @brief 幅を保ったまま高さの変更をプレビューする。 */
 void SLeeMapEditorPanel::HandleGripBlockHeightChanged(double InValue)
 {
 	if (!bDraggingBlockSizeSlider || !Tool.IsValid())
@@ -1817,6 +1870,7 @@ void SLeeMapEditorPanel::HandleGripBlockHeightChanged(double InValue)
 	Tool->PreviewActiveGripBlockSize(DraggingBlockSize);
 }
 
+/** @brief 幅のドラッグ終了時に表示範囲を確定する。 */
 void SLeeMapEditorPanel::HandleGripBlockWidthSliderEnd(double InValue)
 {
 	if (!Tool.IsValid())
@@ -1837,6 +1891,7 @@ void SLeeMapEditorPanel::HandleGripBlockWidthSliderEnd(double InValue)
 	UpdateDynamicText();
 }
 
+/** @brief 高さのドラッグ終了時に表示範囲を確定する。 */
 void SLeeMapEditorPanel::HandleGripBlockHeightSliderEnd(double InValue)
 {
 	if (!Tool.IsValid())
@@ -1857,6 +1912,7 @@ void SLeeMapEditorPanel::HandleGripBlockHeightSliderEnd(double InValue)
 	UpdateDynamicText();
 }
 
+/** @brief ドラッグ終了直後の重複を避けて入力した幅を確定する。 */
 void SLeeMapEditorPanel::HandleGripBlockWidthCommitted(double InValue, ETextCommit::Type InCommitType)
 {
 	if ((FPlatformTime::Seconds() - LastBlockSizeSliderCommitTime) < 0.05)
@@ -1891,6 +1947,7 @@ void SLeeMapEditorPanel::HandleGripBlockWidthCommitted(double InValue, ETextComm
 	UpdateDynamicText();
 }
 
+/** @brief ドラッグ終了直後の重複を避けて入力した高さを確定する。 */
 void SLeeMapEditorPanel::HandleGripBlockHeightCommitted(double InValue, ETextCommit::Type InCommitType)
 {
 	if ((FPlatformTime::Seconds() - LastBlockSizeSliderCommitTime) < 0.05)
@@ -1925,6 +1982,7 @@ void SLeeMapEditorPanel::HandleGripBlockHeightCommitted(double InValue, ETextCom
 	UpdateDynamicText();
 }
 
+/** @brief 手動指定の表示範囲を解除して自動計算に戻す。 */
 FReply SLeeMapEditorPanel::HandleResetGripBlockSizeClicked()
 {
 	if (Tool.IsValid())
@@ -1941,6 +1999,7 @@ FReply SLeeMapEditorPanel::HandleResetGripBlockSizeClicked()
 	return FReply::Handled();
 }
 
+/** @brief 表示する幅を編集中の値と保持値から選ぶ。 */
 double SLeeMapEditorPanel::GetGripBlockWidthValue() const
 {
 	if (bDraggingBlockSizeSlider)
@@ -1950,6 +2009,7 @@ double SLeeMapEditorPanel::GetGripBlockWidthValue() const
 	return CachedGripBlockEffectiveSize.IsSet() ? CachedGripBlockEffectiveSize->X : 0.0;
 }
 
+/** @brief 表示する高さを編集中の値と保持値から選ぶ。 */
 double SLeeMapEditorPanel::GetGripBlockHeightValue() const
 {
 	if (bDraggingBlockSizeSlider)
@@ -1959,6 +2019,7 @@ double SLeeMapEditorPanel::GetGripBlockHeightValue() const
 	return CachedGripBlockEffectiveSize.IsSet() ? CachedGripBlockEffectiveSize->Y : 0.0;
 }
 
+/** @brief 配置対象がホールドの時だけ専用欄を表示する。 */
 EVisibility SLeeMapEditorPanel::GetHoldOnlyVisibility() const
 {
 	return (!Tool.IsValid() || Tool->GetPlacementKind() == LeeMapEditor::ELeePlacementKind::Hold)
@@ -1966,6 +2027,7 @@ EVisibility SLeeMapEditorPanel::GetHoldOnlyVisibility() const
 		: EVisibility::Collapsed;
 }
 
+/** @brief 配置対象が装飾の時だけメッシュ選択欄を表示する。 */
 EVisibility SLeeMapEditorPanel::GetDecorationOnlyVisibility() const
 {
 	return (Tool.IsValid() && Tool->GetPlacementKind() == LeeMapEditor::ELeePlacementKind::Decoration)
@@ -1975,6 +2037,7 @@ EVisibility SLeeMapEditorPanel::GetDecorationOnlyVisibility() const
 // 2026.12.10 Lee end
 
 // 2026.12.05 李奕勋 start
+/** @brief アセット選択欄から装飾用のメッシュを受け取る。 */
 void SLeeMapEditorPanel::HandleDecorationAssetChanged(const FAssetData& InAssetData)
 {
 	if (!Tool.IsValid())
@@ -2009,6 +2072,7 @@ void SLeeMapEditorPanel::HandleDecorationAssetChanged(const FAssetData& InAssetD
 	UpdateDynamicText();
 }
 
+/** @brief コンテンツブラウザで選んだメッシュを装飾に使う。 */
 FReply SLeeMapEditorPanel::HandlePickDecorationFromContentBrowser()
 {
 	if (!Tool.IsValid())
@@ -2055,6 +2119,7 @@ FReply SLeeMapEditorPanel::HandlePickDecorationFromContentBrowser()
 // 2026.12.05 李奕勋 end
 
 // 2026.12.11 Lee start
+/** @brief 選択中のアクタへ分類と必要に応じて既定の衝突設定を適用する。 */
 FReply SLeeMapEditorPanel::HandleSetSelectedMeshKind(const LeeMeshKind::EKind InKind)
 {
 	const FString Result = LeeMeshKind::SetKindOnSelection(InKind, bApplyDefaultCollisionOnSetKind);
@@ -2066,12 +2131,14 @@ FReply SLeeMapEditorPanel::HandleSetSelectedMeshKind(const LeeMeshKind::EKind In
 	return FReply::Handled();
 }
 
+/** @brief 分類変更と同時に衝突設定を更新するか記録する。 */
 void SLeeMapEditorPanel::HandleApplyDefaultCollisionOnKindToggled(const ECheckBoxState NewState)
 {
 	bApplyDefaultCollisionOnSetKind = (NewState == ECheckBoxState::Checked);
 	UpdateDynamicText();
 }
 
+/** @brief 選択したメッシュのプレイヤーに対する衝突応答を変更する。 */
 FReply SLeeMapEditorPanel::HandleApplySelectedPawnCollision(const LeeMeshKind::EPawnCollision InMode)
 {
 	const FString Result = LeeMeshKind::ApplyPawnCollisionOnSelection(InMode);
@@ -2083,6 +2150,7 @@ FReply SLeeMapEditorPanel::HandleApplySelectedPawnCollision(const LeeMeshKind::E
 	return FReply::Handled();
 }
 
+/** @brief 各アクタの分類に対応する標準の衝突設定を復元する。 */
 FReply SLeeMapEditorPanel::HandleRestoreSelectedDefaultCollision()
 {
 	const FString Result = LeeMeshKind::RestoreDefaultCollisionOnSelection();
@@ -2094,6 +2162,7 @@ FReply SLeeMapEditorPanel::HandleRestoreSelectedDefaultCollision()
 	return FReply::Handled();
 }
 
+/** @brief 指定した分類のメッシュをレベル内から選択する。 */
 FReply SLeeMapEditorPanel::HandleSelectAllMeshKind(const LeeMeshKind::EKind InKind)
 {
 	FString Result;
@@ -2106,6 +2175,7 @@ FReply SLeeMapEditorPanel::HandleSelectAllMeshKind(const LeeMeshKind::EKind InKi
 	return FReply::Handled();
 }
 
+/** @brief 既存の衝突を維持したまま未分類メッシュにタグを補う。 */
 FReply SLeeMapEditorPanel::HandleTagUnclassifiedMeshes()
 {
 	FString Result;
@@ -2118,6 +2188,7 @@ FReply SLeeMapEditorPanel::HandleTagUnclassifiedMeshes()
 	return FReply::Handled();
 }
 
+/** @brief エディタの選択に合わせて分類と衝突の集計を更新する。 */
 void SLeeMapEditorPanel::HandleEditorSelectionChanged(UObject* /*InSelectionObject*/)
 {
 	UpdateDynamicText();
@@ -2125,3 +2196,4 @@ void SLeeMapEditorPanel::HandleEditorSelectionChanged(UObject* /*InSelectionObje
 // 2026.12.11 Lee end
 
 #undef LOCTEXT_NAMESPACE
+// 2026.12.18 李奕勋 end

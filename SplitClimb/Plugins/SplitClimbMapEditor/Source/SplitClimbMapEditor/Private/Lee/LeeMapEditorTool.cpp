@@ -1,4 +1,5 @@
 ﻿#include "Lee/LeeMapEditorTool.h"
+// 2026.12.18 李奕勋 start
 
 // 2026.12.10 Lee start
 // FLeeMapEditorTempWorldScope は未使用のため include を外す。元のコードは消さない
@@ -81,18 +82,24 @@
 
 namespace
 {
+	/// @param bTraceComplex 詳細な衝突形状を使うか。
+	/// @return 指定の精度を反映したレイ判定の設定。
 	/** @brief ツール内部共通のトレース用クエリパラメータを生成する。 */
 	FCollisionQueryParams MakeTraceParams(bool bTraceComplex)
 	{
 		return FCollisionQueryParams(TEXT("LeeSplitClimbMapEditorTrace"), bTraceComplex);
 	}
 
+	/// @param InType ホールドの強度区分。
+	/// @return 強度に対応するホールドの表示名。
 	/** @brief 強弱タグの表示名を返す。 */
 	const TCHAR* HoldTagDisplayName(LeeMapEditor::ELeeHoldType InType)
 	{
 		return InType == LeeMapEditor::ELeeHoldType::Strong ? TEXT("GripStrong") : TEXT("GripWeak");
 	}
 
+	/// @param InResponse 表示する衝突応答。
+	/// @return 衝突応答を識別する文字列。
 	/** @brief 衝突応答の表示名を返す。 */
 	const TCHAR* CollisionResponseName(ECollisionResponse InResponse)
 	{
@@ -114,6 +121,11 @@ namespace
 		FGuid BlockId;       //!< 対象の明示抓握区块 ID
 		int32 EdgeMask = 0;  //!< 操作する辺のビットマスク（LeeMapEditor::GripBlockEdge）
 
+		/**
+		 * @brief クリック位置から操作対象のブロックと辺を特定できるようにする。
+		 * @param InBlockId 対象ブロックの識別子。
+		 * @param InEdgeMask 操作する辺または奥行きを指定するビット列。
+		 */
 		HLeeGripBlockResizeProxy(const FGuid& InBlockId, const int32 InEdgeMask)
 			: HHitProxy(HPP_UI)
 			, BlockId(InBlockId)
@@ -121,6 +133,10 @@ namespace
 		{
 		}
 
+		/**
+		 * @brief 奥行き、辺、角の操作に応じてカーソルを切り替える。
+		 * @return ハンドルの操作方向に対応するカーソル。
+		 */
 		virtual EMouseCursor::Type GetMouseCursor() override
 		{
 			if (EdgeMask == LeeMapEditor::GripBlockEdge::DepthX)
@@ -147,6 +163,13 @@ namespace
 
 	IMPLEMENT_HIT_PROXY(HLeeGripBlockResizeProxy, HHitProxy);
 
+	/// @param InRayStart ワールド空間でのレイの始点。
+	/// @param InRayDir ワールド空間でのレイの方向。
+	/// @param bInIsOrtho 正投影ビューからの操作か。
+	/// @param InAxisY 操作軸を通るワールド Y 座標。
+	/// @param InAxisZ 操作軸を通るワールド Z 座標。
+	/// @param OutWorldX 投影で得たワールド X 座標（cm）。
+	/// @return 操作軸上の位置を求められた場合は true。
 	/** @brief ワールドレイと世界 X 軸直線 (x, InAxisY, InAxisZ) の最近接 X 座標を求める。 */
 	bool ProjectRayOntoWorldXAxis(const FVector& InRayStart, const FVector& InRayDir, bool bInIsOrtho,
 		double InAxisY, double InAxisZ, double& OutWorldX)
@@ -174,6 +197,9 @@ namespace
 		return true;
 	}
 
+	/// @param InLevel ブロックを検索するレベル。
+	/// @param InBlockId 対象ブロックの識別子。
+	/// @return 所属ブロックを識別する表示文字列。
 	/** @brief 抓握区块 ID を表示名（默认 / マーカー名 / 失效）へ整形する共通ヘルパー。 */
 	FString FormatGripBlockLabel(ULevel* InLevel, const TOptional<FGuid>& InBlockId)
 	{
@@ -192,6 +218,8 @@ namespace
 		return FString::Printf(TEXT("区块 %s"), *InBlockId->ToString());
 	}
 
+	/// @param InPlan 読み取り済みの移行計画。
+	/// @param OutResult ホールドごとの処理結果を格納する集計。
 	/** @brief 書き込み不要の移行計画に失效保持項がある場合のみ、トランザクション無しで結果ログ項目を構築する。 */
 	void CollectKeepOnlyMigrateResult(const LeeClimbSurfaceBake::FMigrationPlan& InPlan, LeeMapEditor::FLeeGripPlaneMigrateResult& OutResult)
 	{
@@ -481,6 +509,8 @@ namespace
 		}
 	}
 
+	/// @param InPropertyName 変更されたプロパティ名。
+	/// @return 相対位置、回転、スケールのいずれかなら true。
 	/** @brief 原生ツールの移動として扱う変換プロパティ名（ルート盒体・生成面の相対変換）。 */
 	bool IsTransformPropertyName(const FName InPropertyName)
 	{
@@ -525,6 +555,7 @@ namespace
 		return Summary;
 	}
 
+	/// @param InResult ログに出力する移行結果。
 	/** @brief 抓握平面の移行・再烘焙の逐点結果をログへ出す（成立は Log、拒否・失敗は Warning）。 */
 	void LogGripPlaneMigrateItems(const LeeMapEditor::FLeeGripPlaneMigrateResult& InResult)
 	{
@@ -544,6 +575,7 @@ namespace
 	// 2026.12.05 李奕勋 end
 }
 
+/** @brief マップ変更、試遊、プロパティ編集を監視するデリゲートを登録する。 */
 FLeeMapEditorTool::FLeeMapEditorTool()
 	: FGCObject()
 	, TSharedFromThis<FLeeMapEditorTool>()
@@ -561,6 +593,7 @@ FLeeMapEditorTool::FLeeMapEditorTool()
 	// 2026.12.05 李奕勋 end
 }
 
+/** @brief 登録時のハンドルを使い、ツール破棄後のコールバックを防ぐ。 */
 FLeeMapEditorTool::~FLeeMapEditorTool()
 {
 	FEditorDelegates::MapChange.Remove(MapChangeHandle);
@@ -572,11 +605,13 @@ FLeeMapEditorTool::~FLeeMapEditorTool()
 	// 2026.12.05 李奕勋 end
 }
 
+/** @brief マップ変更時に以前のワールドに属する参照を無効にする。 */
 void FLeeMapEditorTool::HandleMapChanged(uint32 InFlags)
 {
 	InvalidateWorldReferences();
 }
 
+/** @brief 再入を防ぎながら試遊前に登攀面を確認し、編集時の参照を外す。 */
 void FLeeMapEditorTool::HandlePreBeginPIE(bool bInIsSimulating)
 {
 	// 2026.12.05 李奕勋 start
@@ -592,11 +627,13 @@ void FLeeMapEditorTool::HandlePreBeginPIE(bool bInIsSimulating)
 	InvalidateWorldReferences();
 }
 
+/** @brief 試遊終了前に一時的なワールド参照を破棄する。 */
 void FLeeMapEditorTool::HandlePrePIEEnded(bool bInIsSimulating)
 {
 	InvalidateWorldReferences();
 }
 
+/** @brief プレビューとレベル内の対象に依存する状態をまとめて解除する。 */
 void FLeeMapEditorTool::InvalidateWorldReferences()
 {
 	CancelPreview();
@@ -617,6 +654,7 @@ void FLeeMapEditorTool::InvalidateWorldReferences()
 	NotifyChanged();
 }
 
+/** @brief ホールドのブループリントと装飾メッシュが使用中に回収されないよう登録する。 */
 void FLeeMapEditorTool::AddReferencedObjects(FReferenceCollector& Collector)
 {
 	Collector.AddReferencedObject(HoldBlueprint);
@@ -629,6 +667,7 @@ void FLeeMapEditorTool::AddReferencedObjects(FReferenceCollector& Collector)
 	// 2026.12.05 李奕勋 end
 }
 
+/** @brief モード開始を記録してパネル表示を同期する。 */
 void FLeeMapEditorTool::OnModeEntered()
 {
 	bModeActive = true;
@@ -640,6 +679,7 @@ void FLeeMapEditorTool::OnModeEntered()
 	NotifyChanged();
 }
 
+/** @brief モードを抜ける時に未確定の操作を終了する。 */
 void FLeeMapEditorTool::OnModeExited()
 {
 	bModeActive = false;
@@ -649,6 +689,7 @@ void FLeeMapEditorTool::OnModeExited()
 	NotifyChanged();
 }
 
+/** @brief エディタの配置モードを有効または無効にする。 */
 void FLeeMapEditorTool::SetArmed(bool bArmed)
 {
 	if (bArmed)
@@ -661,11 +702,13 @@ void FLeeMapEditorTool::SetArmed(bool bArmed)
 	}
 }
 
+/** @brief 配置候補、ドラッグ、対象選択のいずれかが入力を占有しているか調べる。 */
 bool FLeeMapEditorTool::IsEngaged() const
 {
 	return bModeActive && (bPreviewActive || bDragging || PickMode != LeeMapEditor::ELeePickMode::None);
 }
 
+/** @brief 配置種別が変わったら以前の候補を取り消して通知する。 */
 void FLeeMapEditorTool::SetPlacementKind(LeeMapEditor::ELeePlacementKind InKind)
 {
 	if (PlacementKind == InKind)
@@ -680,6 +723,7 @@ void FLeeMapEditorTool::SetPlacementKind(LeeMapEditor::ELeePlacementKind InKind)
 	NotifyChanged();
 }
 
+/** @brief 寸法を維持して強度だけを変更し、以前の検査結果を無効にする。 */
 void FLeeMapEditorTool::SetHoldType(LeeMapEditor::ELeeHoldType InType)
 {
 	// 強弱切替時も現在の寸法は保持する（既定寸法への復帰は RestorePresetSize で行う）
@@ -688,6 +732,7 @@ void FLeeMapEditorTool::SetHoldType(LeeMapEditor::ELeeHoldType InType)
 	NotifyChanged();
 }
 
+/** @brief 強度に対応する全寸法をプリセットから復元する。 */
 void FLeeMapEditorTool::RestorePresetSize()
 {
 	Size = (HoldType == LeeMapEditor::ELeeHoldType::Strong)
@@ -696,24 +741,28 @@ void FLeeMapEditorTool::RestorePresetSize()
 	NotifyChanged();
 }
 
+/** @brief 接線方向に移動する時の刻み幅を更新する。 */
 void FLeeMapEditorTool::SetStepCm(double InStep)
 {
 	StepCm = FMath::Clamp(InStep, 0.1, 100.0);
 	NotifyChanged();
 }
 
+/** @brief 横方向の接線オフセットを変更し、面への投影を再確認する。 */
 void FLeeMapEditorTool::SetOffsetU(double InValue)
 {
 	OffsetU = InValue;
 	ValidatePreviewAfterParameterChange();
 }
 
+/** @brief 縦方向の接線オフセットを変更し、面への投影を再確認する。 */
 void FLeeMapEditorTool::SetOffsetV(double InValue)
 {
 	OffsetV = InValue;
 	ValidatePreviewAfterParameterChange();
 }
 
+/** @brief 接線上の仮位置から岩面を探索して実際の接触点を求める。 */
 bool FLeeMapEditorTool::ProjectSurfacePoint(const FVector& InTangentPoint, FVector& OutPoint)
 {
 	UWorld* World = GetWorldSafe();
@@ -750,6 +799,7 @@ bool FLeeMapEditorTool::ProjectSurfacePoint(const FVector& InTangentPoint, FVect
 	return true;
 }
 
+/** @brief 面を外れた時は最後に投影できた接線オフセットへ戻す。 */
 void FLeeMapEditorTool::ValidatePreviewAfterParameterChange()
 {
 	LastCheck.bRan = false;
@@ -770,6 +820,7 @@ void FLeeMapEditorTool::ValidatePreviewAfterParameterChange()
 	if (ProjectSurfacePoint(TangentPoint, ProjectedPoint))
 	{
 		ValidatedSurfacePoint = ProjectedPoint;
+		/** @brief 次の移動で面から外れた場合に戻せるよう、投影に成功した位置だけを記録する。 */
 		ValidOffsetU = OffsetU;
 		ValidOffsetV = OffsetV;
 	}
@@ -782,6 +833,7 @@ void FLeeMapEditorTool::ValidatePreviewAfterParameterChange()
 	NotifyChanged();
 }
 
+/** @brief 法線回りの角度を正規化し、以前の検査結果を無効にする。 */
 void FLeeMapEditorTool::SetAngleDeg(double InValue)
 {
 	AngleDeg = FMath::UnwindDegrees(InValue);
@@ -789,6 +841,7 @@ void FLeeMapEditorTool::SetAngleDeg(double InValue)
 	NotifyChanged();
 }
 
+/** @brief 面からの離れ具合を法線方向の距離で調整する。 */
 void FLeeMapEditorTool::SetOffsetN(double InValue)
 {
 	OffsetN = InValue;
@@ -796,6 +849,7 @@ void FLeeMapEditorTool::SetOffsetN(double InValue)
 	NotifyChanged();
 }
 
+/** @brief ホールドの全寸法をまとめて適用する。 */
 void FLeeMapEditorTool::SetSize(const FVector& InSize)
 {
 	Size = FVector(
@@ -806,6 +860,7 @@ void FLeeMapEditorTool::SetSize(const FVector& InSize)
 	NotifyChanged();
 }
 
+/** @brief 他の寸法を維持して局所 X 方向の幅を変える。 */
 void FLeeMapEditorTool::SetSizeX(double InValue)
 {
 	FVector S = Size;
@@ -813,6 +868,7 @@ void FLeeMapEditorTool::SetSizeX(double InValue)
 	SetSize(S);
 }
 
+/** @brief 他の寸法を維持して局所 Y 方向の厚みを変える。 */
 void FLeeMapEditorTool::SetSizeY(double InValue)
 {
 	FVector S = Size;
@@ -820,6 +876,7 @@ void FLeeMapEditorTool::SetSizeY(double InValue)
 	SetSize(S);
 }
 
+/** @brief 他の寸法を維持して局所 Z 方向の高さを変える。 */
 void FLeeMapEditorTool::SetSizeZ(double InValue)
 {
 	FVector S = Size;
@@ -827,6 +884,7 @@ void FLeeMapEditorTool::SetSizeZ(double InValue)
 	SetSize(S);
 }
 
+/** @brief 初期の岩素材を表示分類とアセットパスの組で提供する。 */
 const TArray<FLeeRockAssetEntry>& FLeeMapEditorTool::GetRockEntries()
 {
 	// 既存 LP_RocksandCliffs メッシュを実在アセット（ディスク確認済み）に対応付ける。
@@ -840,6 +898,7 @@ const TArray<FLeeRockAssetEntry>& FLeeMapEditorTool::GetRockEntries()
 }
 
 // 2026.12.10 Lee start
+/** @brief コンテンツブラウザの選択から装飾に使用できるメッシュを取得する。 */
 bool FLeeMapEditorTool::TryGetSelectedContentBrowserStaticMesh(FAssetData& OutAsset)
 {
 	OutAsset = FAssetData();
@@ -879,6 +938,7 @@ bool FLeeMapEditorTool::TryGetSelectedContentBrowserStaticMesh(FAssetData& OutAs
 // 2026.12.10 Lee end
 
 // 2026.12.05 李奕勋 start
+/** @brief 装飾のプレビューと配置に使うメッシュを切り替える。 */
 void FLeeMapEditorTool::SetDecorationMesh(UStaticMesh* InMesh)
 {
 	DecorationMesh = InMesh;
@@ -903,17 +963,20 @@ void FLeeMapEditorTool::SetDecorationMesh(UStaticMesh* InMesh)
 //}
 // 2026.12.10 Lee end
 
+/** @brief 共通のタグ判定で装飾アクタを識別する。 */
 bool FLeeMapEditorTool::IsDecorationActor(const AActor* InActor)
 {
 	return LeeClimbSurfaceBake::IsDecorationActor(InActor);
 }
 
+/** @brief 所有アクタを含めて装飾用の部品か確認する。 */
 bool FLeeMapEditorTool::IsDecorationComponent(const UPrimitiveComponent* InComponent)
 {
 	return LeeClimbSurfaceBake::IsDecorationComponent(InComponent);
 }
 // 2026.12.05 李奕勋 end
 
+/** @brief クリックを配置状態に応じて消費し、標準選択との競合を避ける。 */
 bool FLeeMapEditorTool::HandleViewportClick(FEditorViewportClient* InViewportClient, HHitProxy* InHitProxy, const FViewportClick& InClick)
 {
 	// 押下/解放の両方で HandleClick が呼ばれる 5.9 の二重派发に対し、
@@ -922,6 +985,7 @@ bool FLeeMapEditorTool::HandleViewportClick(FEditorViewportClient* InViewportCli
 	return bModeActive;
 }
 
+/** @brief マウス位置から対象を探し、選択モードに応じて参照先または配置候補を更新する。 */
 bool FLeeMapEditorTool::ExecuteViewportPlacementRay(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY)
 {
 	if (!bModeActive || InViewportClient == nullptr || InViewport == nullptr)
@@ -1041,6 +1105,7 @@ bool FLeeMapEditorTool::ExecuteViewportPlacementRay(FEditorViewportClient* InVie
 	return true;
 }
 
+/** @brief 左ボタンを離した時に配置ドラッグを終了する。 */
 bool FLeeMapEditorTool::HandleMouseButtonRelease(FKey InKey)
 {
 	if (InKey == EKeys::LeftMouseButton && bDragging)
@@ -1051,6 +1116,7 @@ bool FLeeMapEditorTool::HandleMouseButtonRelease(FKey InKey)
 	return false;
 }
 
+/** @brief ブロック調整を優先し、次に通常のプレビューや選択操作を取り消す。 */
 bool FLeeMapEditorTool::HandleEscape()
 {
 	// 2026.12.10 Lee start
@@ -1068,6 +1134,7 @@ bool FLeeMapEditorTool::HandleEscape()
 	return false;
 }
 
+/** @brief ドラッグ中のマウス位置に合わせて貼り付け候補を更新する。 */
 bool FLeeMapEditorTool::HandleCapturedMouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY)
 {
 	if (!bModeActive || !bDragging || !bPreviewActive)
@@ -1119,11 +1186,13 @@ bool FLeeMapEditorTool::HandleCapturedMouseMove(FEditorViewportClient* InViewpor
 	return true;
 }
 
+/** @brief 現在の基準点に対する測定値を再計算する。 */
 void FLeeMapEditorTool::Tick()
 {
 	RefreshMeasurements();
 }
 
+/** @brief 適用時と同じ姿勢で配置候補と補助図形を描く。 */
 void FLeeMapEditorTool::Render(const FSceneView* InView, FPrimitiveDrawInterface* PDI)
 {
 	if (PDI == nullptr)
@@ -1246,6 +1315,7 @@ void FLeeMapEditorTool::Render(const FSceneView* InView, FPrimitiveDrawInterface
 	}
 }
 
+/** @brief プレビューの測定情報を画面上に重ねる。 */
 void FLeeMapEditorTool::DrawHUD(FEditorViewportClient* InViewportClient, FViewport* InViewport, const FSceneView* InView, FCanvas* Canvas)
 {
 	if (!bPreviewActive || InView == nullptr || Canvas == nullptr)
@@ -1308,6 +1378,7 @@ void FLeeMapEditorTool::DrawHUD(FEditorViewportClient* InViewportClient, FViewpo
 	// 2026.12.01 李奕勋 end
 }
 
+/** @brief 次のクリックで選ぶ対象の種類を切り替える。 */
 void FLeeMapEditorTool::SetPickMode(LeeMapEditor::ELeePickMode InMode)
 {
 	PickMode = InMode;
@@ -1322,6 +1393,7 @@ void FLeeMapEditorTool::SetPickMode(LeeMapEditor::ELeePickMode InMode)
 // 旧コードはこのブロックの末尾にコメントで残す
 // ----------------------------------------------------------------------------
 
+/** @brief 登攀面の補助表示を切り替えてビューを再描画する。 */
 void FLeeMapEditorTool::SetGripPlaneVisible(bool bInVisible)
 {
 	if (bGripPlaneVisible == bInVisible)
@@ -1352,6 +1424,7 @@ void FLeeMapEditorTool::SetGripPlaneVisible(bool bInVisible)
 //}
 // 2026.12.10 Lee end
 
+/** @brief テンプレート以外のマップを開いたらブロック選択を初期化して面を確認する。 */
 void FLeeMapEditorTool::HandleMapOpened(const FString& InFilename, bool bInAsTemplate)
 {
 	// テンプレートとして開いたレベルは編集対象ではないので触らない
@@ -1367,6 +1440,7 @@ void FLeeMapEditorTool::HandleMapOpened(const FString& InFilename, bool bInAsTem
 	EnsureLevelGripPlane();
 }
 
+/** @brief 変換操作による変更を検出し、自身の更新通知による再入を防ぐ。 */
 void FLeeMapEditorTool::HandleObjectPropertyChanged(UObject* InObject, FPropertyChangedEvent& InEvent)
 {
 	// 自身の移行・再烘焙中に発生した変更は扱わない（再入防止）
@@ -1457,6 +1531,7 @@ void FLeeMapEditorTool::HandleObjectPropertyChanged(UObject* InObject, FProperty
 	NotifyChanged();
 }
 
+/** @brief 読み取り専用の計画を作り、変更が必要な時だけ取り消し履歴を作成する。 */
 bool FLeeMapEditorTool::EnsureLevelGripPlaneCore(FString& OutSummary)
 {
 	OutSummary.Reset();
@@ -1481,6 +1556,7 @@ bool FLeeMapEditorTool::EnsureLevelGripPlaneCore(FString& OutSummary)
 	LeeMapEditor::FLeeGripPlaneMigrateResult Result;
 	if (Plan.NeedsChanges())
 	{
+		/** @brief 最新の面だけなら空の取り消し履歴を作らず、そのまま集計へ進む。 */
 		FScopedTransaction Transaction(
 			TEXT("SplitClimbMapEditor"),
 			NSLOCTEXT("SplitClimbMapEditor", "GripPlaneMigrateTransaction", "SplitClimb 抓握平面 迁移"),
@@ -1522,6 +1598,7 @@ bool FLeeMapEditorTool::EnsureLevelGripPlaneCore(FString& OutSummary)
 	return Result.ChangedCount > 0;
 }
 
+/** @brief レベルの登攀面を確認し、必要な更新の結果をまとめる。 */
 FString FLeeMapEditorTool::EnsureLevelGripPlane()
 {
 	if (bGripPlaneUpdating)
@@ -1535,6 +1612,7 @@ FString FLeeMapEditorTool::EnsureLevelGripPlane()
 	return Summary;
 }
 
+/** @brief 既存の面を含めて再計算を要求し、処理結果を集計する。 */
 FString FLeeMapEditorTool::RebakeLevelGripPlane()
 {
 	UWorld* World = GetWorldSafe();
@@ -2295,6 +2373,7 @@ bool FLeeMapEditorTool::CollectRoutePlanePreviewData(TArray<FLeeRoutePlanePrevie
 //	const double PlaneX = RoutePlaneBaseX;
 // 2026.12.09 李奕勋 start
 //void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, const double InPlaneX, const FVector2D& InMinYz, const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles) const
+/** @brief 深度ごとの三角形とグリッドを描き、編集中のブロックを区別する。 */
 void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, double InPlaneX, const FVector2D& InMinYz,
 	const FVector2D& InMaxYz, const TArray<FLeeRoutePlaneProjTriangle>& InTriangles, bool bIsActiveBlock) const
 // 2026.12.09 李奕勋 end
@@ -2367,6 +2446,7 @@ void FLeeMapEditorTool::DrawRoutePlanePreview(FPrimitiveDrawInterface* PDI, doub
 }
 // 2026.12.04 李奕勋 end
 
+/** @brief 手動指定の貼り付け先を解除する。 */
 void FLeeMapEditorTool::ClearAttachOverride()
 {
 	AttachOverride = nullptr;
@@ -2381,6 +2461,7 @@ void FLeeMapEditorTool::ClearAttachOverride()
 	NotifyChanged();
 }
 
+/** @brief 測定用に選んだ参照先を一括解除する。 */
 void FLeeMapEditorTool::ClearSpecifiedRefs()
 {
 	SpecifiedRefs.Reset();
@@ -2388,6 +2469,7 @@ void FLeeMapEditorTool::ClearSpecifiedRefs()
 	NotifyChanged();
 }
 
+/** @brief 測定先の一覧に対象ホールドを追加する。 */
 void FLeeMapEditorTool::AddSpecifiedRef(AActor* InHoldActor)
 {
 	if (InHoldActor && IsHoldActor(InHoldActor))
@@ -2399,6 +2481,7 @@ void FLeeMapEditorTool::AddSpecifiedRef(AActor* InHoldActor)
 	}
 }
 
+/** @brief 指定したホールドを手動の測定対象から外す。 */
 void FLeeMapEditorTool::RemoveSpecifiedRef(AActor* InHoldActor)
 {
 	SpecifiedRefs.Remove(TWeakObjectPtr<AActor>(InHoldActor));
@@ -2406,6 +2489,7 @@ void FLeeMapEditorTool::RemoveSpecifiedRef(AActor* InHoldActor)
 	NotifyChanged();
 }
 
+/** @brief 弱参照が現在も有効な測定対象を取り出す。 */
 TArray<AActor*> FLeeMapEditorTool::GetSpecifiedRefs() const
 {
 	TArray<AActor*> Result;
@@ -2419,6 +2503,7 @@ TArray<AActor*> FLeeMapEditorTool::GetSpecifiedRefs() const
 	return Result;
 }
 
+/** @brief 基準点、接線、法線、寸法から描画と実配置に共通の姿勢を組み立てる。 */
 bool FLeeMapEditorTool::ComputePreviewTransform(FTransform& OutTransform) const
 {
 	if (!bPreviewActive || !Anchor.bValid)
@@ -2492,6 +2577,7 @@ bool FLeeMapEditorTool::ComputePreviewTransform(FTransform& OutTransform) const
 	return true;
 }
 
+/** @brief レベルへ適用せずにアンカーとドラッグ状態を初期化する。 */
 void FLeeMapEditorTool::CancelPreview()
 {
 	bPreviewActive = false;
@@ -2510,6 +2596,7 @@ void FLeeMapEditorTool::CancelPreview()
 	NotifyChanged();
 }
 
+/** @brief 配置条件を検証し、新規または編集中のホールドに姿勢と掴み判定を反映する。 */
 FString FLeeMapEditorTool::ApplyHold()
 {
 	UWorld* World = GetWorldSafe();
@@ -2826,6 +2913,7 @@ FString FLeeMapEditorTool::ApplyHold()
 // 2026.12.10 Lee end
 
 // 2026.12.05 李奕勋 start
+/** @brief 選択したメッシュをプレビューの姿勢で配置し、装飾として衝突を無効にする。 */
 FString FLeeMapEditorTool::ApplyDecoration()
 {
 	UWorld* World = GetWorldSafe();
@@ -2906,6 +2994,7 @@ FString FLeeMapEditorTool::ApplyDecoration()
 }
 // 2026.12.05 李奕勋 end
 
+/** @brief 既存の姿勢と寸法を読み込み、元のアクタを対象に調整を開始する。 */
 FString FLeeMapEditorTool::StartEditHold(AActor* InHoldActor)
 {
 	if (!InHoldActor || !IsHoldActor(InHoldActor))
@@ -2991,6 +3080,7 @@ FString FLeeMapEditorTool::StartEditHold(AActor* InHoldActor)
 		Size.X, Size.Y, Size.Z);
 }
 
+/** @brief 近傍と手動指定の測定方式を切り替える。 */
 void FLeeMapEditorTool::SetRefMode(LeeMapEditor::ELeeRefMode InMode)
 {
 	RefMode = InMode;
@@ -3011,6 +3101,7 @@ void FLeeMapEditorTool::SetRefMode(LeeMapEditor::ELeeRefMode InMode)
 //{
 //	... (旧 3 モード分岐は下へ統合)
 //}
+/** @brief 現在の設定と登攀面の判定を調べ、直近の検査結果を更新する。 */
 const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 {
 	FTransform FocusTransform;
@@ -3059,6 +3150,7 @@ const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunCheck()
 // 2026.12.10 Lee end
 
 // 2026.12.05 李奕勋 start
+/** @brief 焼き込み済みの三角形から衝突確認に使う代表点を抽出する。 */
 bool FLeeMapEditorTool::CollectGripPlaneSamplePoints(UProceduralMeshComponent*& OutPlane, TArray<FVector>& OutSamplePoints) const
 {
 	OutPlane = nullptr;
@@ -3119,6 +3211,7 @@ bool FLeeMapEditorTool::CollectGripPlaneSamplePoints(UProceduralMeshComponent*& 
 	return OutSamplePoints.Num() > 0;
 }
 
+/** @brief 代表点に対して両側から判定し、対象の面と遮蔽物を区別する。 */
 void FLeeMapEditorTool::RunGripPlaneCheck(const FString& InConfigLine, const bool bInConfigOk)
 {
 	UWorld* World = GetWorldSafe();
@@ -3279,6 +3372,7 @@ void FLeeMapEditorTool::RunGripPlaneCheck(const FString& InConfigLine, const boo
 //const LeeMapEditor::FLeeCheckResult& FLeeMapEditorTool::RunReverseProbe() { ... }
 // 2026.12.10 Lee end
 
+/** @brief 編集ワールドからホールドに該当するアクタを列挙する。 */
 TArray<AActor*> FLeeMapEditorTool::CollectHoldActors()
 {
 	TArray<AActor*> Result;
@@ -3304,6 +3398,7 @@ TArray<AActor*> FLeeMapEditorTool::CollectHoldActors()
 	return Result;
 }
 
+/** @brief 指定したホールドをビューポートで確認できるようにする。 */
 void FLeeMapEditorTool::LocateHold(AActor* InHoldActor)
 {
 	if (!InHoldActor)
@@ -3325,6 +3420,7 @@ void FLeeMapEditorTool::LocateHold(AActor* InHoldActor)
 	}
 }
 
+/** @brief ホールドのブループリントを読み込み、生成可能なアクタクラスか確かめる。 */
 UClass* FLeeMapEditorTool::ResolveHoldClass()
 {
 	if (!HoldBlueprint)
@@ -3347,6 +3443,7 @@ UClass* FLeeMapEditorTool::ResolveHoldClass()
 }
 
 // 2026.12.10 Lee start
+/** @brief ホールドの所属タグを一覧用のブロック名へ変換する。 */
 FString FLeeMapEditorTool::GetHoldBlockDisplayName(const AActor* InHoldActor) const
 {
 	if (!InHoldActor)
@@ -3359,6 +3456,7 @@ FString FLeeMapEditorTool::GetHoldBlockDisplayName(const AActor* InHoldActor) co
 }
 // 2026.12.10 Lee end
 
+/** @brief 選択、プレビューと編集状態をパネルの説明文にまとめる。 */
 FString FLeeMapEditorTool::BuildStatusText()
 {
 	ResolveHoldClass();
@@ -3476,6 +3574,7 @@ FString FLeeMapEditorTool::BuildStatusText()
 	return StatusText;
 }
 
+/** @brief レベルエディタが使用中の編集ワールドを取得する。 */
 UWorld* FLeeMapEditorTool::GetWorldSafe() const
 {
 	UWorld* World = GLevelEditorModeTools().GetWorld();
@@ -3497,6 +3596,7 @@ UWorld* FLeeMapEditorTool::GetWorldSafe() const
 	return nullptr;
 }
 
+/** @brief レイ上で貼り付けに適した面を探す。 */
 bool FLeeMapEditorTool::SurfaceTrace(UWorld* InWorld, const FVector& InStart, const FVector& InDir, FHitResult& OutHit)
 {
 	if (!InWorld)
@@ -3544,6 +3644,7 @@ bool FLeeMapEditorTool::SurfaceTrace(UWorld* InWorld, const FVector& InStart, co
 //}
 
 // 2026.12.17 Lee start
+/** @brief 編集中のビュー中央から指定した X 平面上の位置を求める。 */
 TOptional<FVector> FLeeMapEditorTool::GetViewportCenterAtX(double PlaneX) const
 {
 	FLevelEditorViewportClient* Client = GCurrentLevelEditingViewportClient;
@@ -3561,6 +3662,7 @@ TOptional<FVector> FLeeMapEditorTool::GetViewportCenterAtX(double PlaneX) const
 }
 // 2026.12.17 Lee end
 
+/** @brief 画面上のピクセル位置をワールド空間の始点と方向へ変換する。 */
 bool FLeeMapEditorTool::ComputeViewportRay(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InX, int32 InY,
 	FVector& OutRayStart, FVector& OutRayDir, bool& OutIsOrtho) const
 {
@@ -3594,6 +3696,7 @@ bool FLeeMapEditorTool::ComputeViewportRay(FEditorViewportClient* InViewportClie
 // 2026.12.10 Lee end
 
 // 2026.12.01 李奕勋 start
+/** @brief 掴み用の衝突設定に依存せず、レイと判定箱の交差から最も近い対象を選ぶ。 */
 bool FLeeMapEditorTool::PickHoldActorByRay(UWorld* InWorld, const FVector& InStart, const FVector& InDir, AActor*& OutActor, double& OutDist)
 {
 	OutActor = nullptr;
@@ -3679,6 +3782,7 @@ bool FLeeMapEditorTool::PickHoldActorByRay(UWorld* InWorld, const FVector& InSta
 }
 // 2026.12.01 李奕勋 end
 
+/** @brief 画面座標をレイに変換して岩面検索とホールド選択を振り分ける。 */
 bool FLeeMapEditorTool::TraceFromScreen(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InX, int32 InY, bool bPickHolds, FHitResult& OutHit)
 {
 	UWorld* World = GetWorldSafe();
@@ -3745,6 +3849,7 @@ bool FLeeMapEditorTool::TraceFromScreen(FEditorViewportClient* InViewportClient,
 	// 2026.12.01 李奕勋 end
 }
 
+/** @brief 命中位置と面の向きから新しいプレビューの基準を作る。 */
 void FLeeMapEditorTool::BeginPreviewFromHit(const FHitResult& InHit)
 {
 	Anchor.Component = InHit.Component;
@@ -3769,6 +3874,7 @@ void FLeeMapEditorTool::BeginPreviewFromHit(const FHitResult& InHit)
 	RefreshMeasurements();
 }
 
+/** @brief 焼き込み側と同じ条件でホールドを識別する。 */
 bool FLeeMapEditorTool::IsHoldActor(AActor* InActor)
 {
 	// 2026.12.05 李奕勋 start
@@ -3794,6 +3900,7 @@ bool FLeeMapEditorTool::IsHoldActor(AActor* InActor)
 }
 
 // 2026.12.01 李奕勋 start
+/** @brief 装飾などを除外し、掴み判定を切り出す元の岩を特定する。 */
 UStaticMeshComponent* FLeeMapEditorTool::ResolveBakeRock(AActor* InHoldActor) const
 {
 	// 正規入口の烘焙ソースはユーザーが明示拾取（AttachOverride）・貼面ヒット
@@ -3817,6 +3924,7 @@ UStaticMeshComponent* FLeeMapEditorTool::ResolveBakeRock(AActor* InHoldActor) co
 }
 // 2026.12.01 李奕勋 end
 
+/** @brief 自分自身を除いた近傍または指定先との距離と高低差を測る。 */
 void FLeeMapEditorTool::RefreshMeasurements()
 {
 	Measurements.Reset();
@@ -3864,6 +3972,7 @@ void FLeeMapEditorTool::RefreshMeasurements()
 	}
 }
 
+/** @brief 配置候補または編集対象の中心を測定の基準にする。 */
 bool FLeeMapEditorTool::GetFocusCenter(FVector& OutCenter) const
 {
 	FTransform FocusTransform;
@@ -3875,6 +3984,7 @@ bool FLeeMapEditorTool::GetFocusCenter(FVector& OutCenter) const
 	return true;
 }
 
+/** @brief 装飾メッシュの境界またはホールド寸法から表示用の大きさを求める。 */
 FVector FLeeMapEditorTool::GetFocusSize() const
 {
 	// 2026.12.10 Lee start
@@ -3897,6 +4007,7 @@ FVector FLeeMapEditorTool::GetFocusSize() const
 	return Size;
 }
 
+/** @brief プレビューまたは編集対象から基準となるワールド変換を取り出す。 */
 bool FLeeMapEditorTool::GetFocusTransform(FTransform& OutTransform) const
 {
 	if (bPreviewActive && ComputePreviewTransform(OutTransform))
@@ -3921,6 +4032,7 @@ bool FLeeMapEditorTool::GetFocusTransform(FTransform& OutTransform) const
 // 抓握区块（固定インターフェース群）と Undo/Redo 更新
 // ---------------------------------------------------------------------------
 
+/** @brief 取り消し前の参照と検査結果を破棄し、パネルとビューを更新する。 */
 void FLeeMapEditorTool::PostUndo(bool bSuccess)
 {
 	// Undo 実行後：無効参照の掃除・旧検査結果の破棄・視口とパネルの更新を行う
@@ -3932,6 +4044,7 @@ void FLeeMapEditorTool::PostUndo(bool bSuccess)
 	InvalidateAllLevelViewports();
 }
 
+/** @brief 再実行後も取り消しと同じ手順で参照を再評価する。 */
 void FLeeMapEditorTool::PostRedo(bool bSuccess)
 {
 	// Redo 実行後も Undo と同じ更新を行う
@@ -4031,6 +4144,7 @@ namespace
 	//}
 }
 
+/** @brief 既定ブロックとレベル内の明示的なブロックを選択肢にまとめる。 */
 void FLeeMapEditorTool::GetGripBlocks(TArray<FGripBlockOption>& OutBlocks) const
 {
 	OutBlocks.Reset();
@@ -4073,6 +4187,7 @@ void FLeeMapEditorTool::GetGripBlocks(TArray<FGripBlockOption>& OutBlocks) const
 	}
 }
 
+/** @brief 現在のブロック選択を識別子で取得する。 */
 FGuid FLeeMapEditorTool::GetActiveGripBlockId() const
 {
 	if (!ActiveGripBlockId.IsValid())
@@ -4089,6 +4204,7 @@ FGuid FLeeMapEditorTool::GetActiveGripBlockId() const
 	return ActiveGripBlockId;
 }
 
+/** @brief 次に操作するブロックを切り替える。 */
 void FLeeMapEditorTool::SetActiveGripBlockId(const FGuid& InId)
 {
 	if (ActiveGripBlockId != InId)
@@ -4104,6 +4220,7 @@ void FLeeMapEditorTool::SetActiveGripBlockId(const FGuid& InId)
 	}
 }
 
+/** @brief 所属先の名称、深度と無効な参照を表示用に集計する。 */
 FString FLeeMapEditorTool::GetGripBlockStatus() const
 {
 	ULevel* Level = GetLeeBlockEditorLevelSafe();
@@ -4216,6 +4333,7 @@ FString FLeeMapEditorTool::GetGripBlockStatus() const
 	return Status;
 }
 
+/** @brief 選択したホールドを検証し、新しいブロックのマーカーと所属を設定する。 */
 FString FLeeMapEditorTool::CreateGripBlockFromSelection()
 {
 	ULevel* Level = GetLeeBlockEditorLevelSafe();
@@ -4348,6 +4466,7 @@ FString FLeeMapEditorTool::CreateGripBlockFromSelection()
 	// 2026.12.10 Lee end
 }
 
+/** @brief 移動対象の形状を確認してから所属を変更し、移動先の深度に合わせる。 */
 FString FLeeMapEditorTool::MoveSelectedHoldsToActiveGripBlock()
 {
 	ULevel* Level = GetLeeBlockEditorLevelSafe();
@@ -4469,6 +4588,7 @@ FString FLeeMapEditorTool::MoveSelectedHoldsToActiveGripBlock()
 	// 2026.12.05 李奕勋 end
 
 	// 事前検査：全対象の幾何を取得してキャッシュする（同区块の抓点はスキップ）
+	/** @brief 所属を移す前にホールドと再投影用の頂点をまとめて保持する項目。 */
 	struct FPendingBlockMove
 	{
 		AActor* Hold;                 //!< 転送先抓点
@@ -4574,6 +4694,7 @@ FString FLeeMapEditorTool::MoveSelectedHoldsToActiveGripBlock()
 	return Summary;
 }
 
+/** @brief 対象の有効性と形状を確認し、マーカーと所属ホールドの深度をそろえる。 */
 FString FLeeMapEditorTool::SetActiveGripBlockDepth(double InDepth)
 {
 	if (!FMath::IsFinite(InDepth))
@@ -4606,6 +4727,7 @@ FString FLeeMapEditorTool::SetActiveGripBlockDepth(double InDepth)
 	}
 
 	// 事前検査：この区块のメンバー抓点の幾何を先に取得してキャッシュする
+	/** @brief 深度変更の前に検証したブロック所属ホールド。 */
 	struct FPendingBlockMember
 	{
 		AActor* Hold;                 //!< 対象メンバー抓点
@@ -4696,6 +4818,7 @@ FString FLeeMapEditorTool::SetActiveGripBlockDepth(double InDepth)
 // 2026.12.05 李奕勋 end
 
 // 2026.12.09 李奕勋 start
+/** @brief マーカーに保存された手動範囲から幅と高さを取り出す。 */
 TOptional<FVector2D> FLeeMapEditorTool::GetActiveGripBlockSize() const
 {
 	const ATargetPoint* Marker = LeeClimbSurfaceBake::FindGripBlockMarker(GetLeeBlockEditorLevelSafe(), ActiveGripBlockId);
@@ -4703,6 +4826,7 @@ TOptional<FVector2D> FLeeMapEditorTool::GetActiveGripBlockSize() const
 	return Bounds.IsSet() ? TOptional<FVector2D>(Bounds->GetSize()) : TOptional<FVector2D>();
 }
 
+/** @brief 元の岩面を基準に幅と高さを変更し、指定を外した時は自動範囲を復元する。 */
 FString FLeeMapEditorTool::SetActiveGripBlockSize(const TOptional<FVector2D>& InSize)
 {
 	if (InSize.IsSet() && (!FMath::IsFinite(InSize->X) || !FMath::IsFinite(InSize->Y)
@@ -4735,7 +4859,9 @@ FString FLeeMapEditorTool::SetActiveGripBlockSize(const TOptional<FVector2D>& In
 	/** @brief 編集前に全メンバーの元岩面を取得する。裁切済みの生成面では範囲を復元できない。 */
 	struct FBlockMemberGeometry
 	{
+		/** @brief 範囲変更後に面を再生成する対象。 */
 		AActor* Hold = nullptr;
+		/** @brief 手動範囲で切り取る前のワールド頂点列。 */
 		TArray<FVector> Vertices;
 	};
 	TArray<FBlockMemberGeometry> Members;
@@ -4826,6 +4952,7 @@ FString FLeeMapEditorTool::SetActiveGripBlockSize(const TOptional<FVector2D>& In
 // 2026.12.09 李奕勋 end
 
 // 2026.12.10 Lee start
+/** @brief 同じブロックの仮深度があれば保存された値より優先する。 */
 TOptional<double> FLeeMapEditorTool::GetActiveGripBlockPlaneX() const
 {
 	if (!ActiveGripBlockId.IsValid())
@@ -4846,6 +4973,7 @@ TOptional<double> FLeeMapEditorTool::GetActiveGripBlockPlaneX() const
 	return FMath::IsFinite(MarkerX) ? TOptional<double>(MarkerX) : TOptional<double>();
 }
 
+/** @brief 選択中の識別子からマーカーの表示名を解決する。 */
 FString FLeeMapEditorTool::GetActiveGripBlockName() const
 {
 	if (!ActiveGripBlockId.IsValid())
@@ -4860,6 +4988,7 @@ FString FLeeMapEditorTool::GetActiveGripBlockName() const
 	return TEXT("默认（无区块）");
 }
 
+/** @brief 手動設定と生成形状から表示する YZ 範囲と平面深度を決める。 */
 TOptional<FBox2D> FLeeMapEditorTool::GetActiveGripBlockDisplayBounds(double* OutPlaneX) const
 {
 	const FGuid ActiveId = GetActiveGripBlockId();
@@ -4934,12 +5063,14 @@ TOptional<FBox2D> FLeeMapEditorTool::GetActiveGripBlockDisplayBounds(double* Out
 	return FBox2D(FallbackCenter - FallbackHalf, FallbackCenter + FallbackHalf);
 }
 
+/** @brief 描画に使用する範囲から実効幅と高さを求める。 */
 TOptional<FVector2D> FLeeMapEditorTool::GetActiveGripBlockEffectiveSize() const
 {
 	const TOptional<FBox2D> Bounds = GetActiveGripBlockDisplayBounds();
 	return Bounds.IsSet() ? TOptional<FVector2D>(Bounds->GetSize()) : TOptional<FVector2D>();
 }
 
+/** @brief レベルに書き込まずに変更後のブロック寸法を表示する。 */
 void FLeeMapEditorTool::PreviewActiveGripBlockSize(const FVector2D& InSize)
 {
 	const FGuid ActiveId = GetActiveGripBlockId();
@@ -4981,6 +5112,7 @@ void FLeeMapEditorTool::PreviewActiveGripBlockSize(const FVector2D& InSize)
 	InvalidateAllLevelViewports();
 }
 
+/** @brief ブロックの新しい深度を確定前の一時値として保持する。 */
 void FLeeMapEditorTool::PreviewActiveGripBlockDepth(double InDepthX)
 {
 	const FGuid ActiveId = GetActiveGripBlockId();
@@ -4994,6 +5126,7 @@ void FLeeMapEditorTool::PreviewActiveGripBlockDepth(double InDepthX)
 	InvalidateAllLevelViewports();
 }
 
+/** @brief 対象が切り替わっていないことを確認して深度を確定する。 */
 FString FLeeMapEditorTool::CommitGripBlockDepthPreview()
 {
 	if (!PreviewGripBlockPlaneX.IsSet() || !PreviewGripBlockId.IsValid())
@@ -5019,6 +5152,7 @@ FString FLeeMapEditorTool::CommitGripBlockDepthPreview()
 	return SetActiveGripBlockDepth(TargetX);
 }
 
+/** @brief 仮の範囲と深度をまとめて解除し、保存された表示に戻す。 */
 void FLeeMapEditorTool::CancelGripBlockSizePreview()
 {
 	const bool bHadPreview = PreviewGripBlockBounds.IsSet() || PreviewGripBlockPlaneX.IsSet() || bDraggingGripBlockViewport;
@@ -5034,6 +5168,7 @@ void FLeeMapEditorTool::CancelGripBlockSizePreview()
 	}
 }
 
+/** @brief ドラッグ開始時の対象を照合して調整後の範囲を確定する。 */
 FString FLeeMapEditorTool::CommitGripBlockSizePreview()
 {
 	if (!PreviewGripBlockBounds.IsSet() || !PreviewGripBlockId.IsValid())
@@ -5059,6 +5194,7 @@ FString FLeeMapEditorTool::CommitGripBlockSizePreview()
 	return SetActiveGripBlockBounds(TargetBounds);
 }
 
+/** @brief 範囲の向きと最小寸法を検証し、所属する面を新しい境界で切り直す。 */
 FString FLeeMapEditorTool::SetActiveGripBlockBounds(const TOptional<FBox2D>& InBounds)
 {
 	if (InBounds.IsSet())
@@ -5108,9 +5244,12 @@ FString FLeeMapEditorTool::SetActiveGripBlockBounds(const TOptional<FBox2D>& InB
 		return LastGripBlockFeedback;
 	}
 
+	/** @brief 範囲変更の影響を受けるホールドと投影元の形状。 */
 	struct FBlockMemberGeometry
 	{
+		/** @brief 再投影するブロック内のホールド。 */
 		AActor* Hold = nullptr;
+		/** @brief 範囲適用前に取得した元の三角形の頂点列。 */
 		TArray<FVector> Vertices;
 	};
 	TArray<FBlockMemberGeometry> Members;
@@ -5179,6 +5318,7 @@ FString FLeeMapEditorTool::SetActiveGripBlockBounds(const TOptional<FBox2D>& InB
 	return LastGripBlockFeedback;
 }
 
+/** @brief ブロックの辺、角と奥行きの操作位置に選択用の図形を描く。 */
 void FLeeMapEditorTool::RenderGripBlockHandles(FPrimitiveDrawInterface* PDI)
 {
 	if (!PDI || !bGripPlaneVisible)
@@ -5207,9 +5347,12 @@ void FLeeMapEditorTool::RenderGripBlockHandles(FPrimitiveDrawInterface* PDI)
 	const double MidY = (MinY + MaxY) * 0.5;
 	const double MidZ = (MinZ + MaxZ) * 0.5;
 
+	/** @brief 範囲の辺や角に置く操作ハンドルの位置と動作。 */
 	struct FHandleSpec
 	{
+		/** @brief 平面上のハンドル位置を表す YZ 座標。 */
 		FVector2D PosYz;
+		/** @brief ドラッグで動かす辺の組み合わせ。 */
 		int32 EdgeMask;
 	};
 	const FHandleSpec Handles[8] = {
@@ -5257,6 +5400,7 @@ void FLeeMapEditorTool::RenderGripBlockHandles(FPrimitiveDrawInterface* PDI)
 	PDI->SetHitProxy(nullptr);
 }
 
+/** @brief 編集中の平面とブロックの情報を画面上に表示する。 */
 void FLeeMapEditorTool::DrawGripPlaneHUD(FEditorViewportClient* InViewportClient, FViewport* InViewport, const FSceneView* InView, FCanvas* Canvas)
 {
 	if (!bGripPlaneVisible || (!PreviewGripBlockBounds.IsSet() && !PreviewGripBlockPlaneX.IsSet()) || !InView || !Canvas)
@@ -5303,6 +5447,7 @@ void FLeeMapEditorTool::DrawGripPlaneHUD(FEditorViewportClient* InViewportClient
 	Canvas->DrawItem(TextItem);
 }
 
+/** @brief ハンドルの押下と解放を判定し、調整の開始と確定を制御する。 */
 bool FLeeMapEditorTool::TryHandleGripBlockViewportInputKey(FEditorViewportClient* InViewportClient, FViewport* InViewport, FKey InKey, EInputEvent InEvent)
 {
 	if (!InViewportClient || !InViewport || !bGripPlaneVisible)
@@ -5440,6 +5585,7 @@ bool FLeeMapEditorTool::TryHandleGripBlockViewportInputKey(FEditorViewportClient
 	return false;
 }
 
+/** @brief マウスを操作軸または平面へ投影し、ドラッグ対象の仮値を更新する。 */
 bool FLeeMapEditorTool::HandleGripBlockViewportMouseMove(FEditorViewportClient* InViewportClient, FViewport* InViewport, int32 InMouseX, int32 InMouseY)
 {
 	if (!bDraggingGripBlockViewport)
@@ -5525,14 +5671,17 @@ bool FLeeMapEditorTool::HandleGripBlockViewportMouseMove(FEditorViewportClient* 
 }
 // 2026.12.10 Lee end
 
+/** @brief ツールの状態変化を購読中のパネルへ通知する。 */
 void FLeeMapEditorTool::NotifyChanged()
 {
 	OnStateChanged.Broadcast();
 }
 
+/** @brief 選択された強度に対応するタグを返す。 */
 FName FLeeMapEditorTool::GetCurrentHoldTag() const
 {
 	return (HoldType == LeeMapEditor::ELeeHoldType::Strong)
 		? LeeMapEditor::HoldStrongTag
 		: LeeMapEditor::HoldWeakTag;
 }
+// 2026.12.18 李奕勋 end

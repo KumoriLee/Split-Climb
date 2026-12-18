@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #pragma once
 
 #include "CoreMinimal.h"
@@ -39,31 +40,40 @@ protected:
 	// 2026.12.11 李奕勋 start
 	// virtual TSharedRef<SWidget> RebuildWidget() override;
 	// 2026.12.11 李奕勋 end
+	/** @brief タイトルボタンに操作とフォーカスを設定して結果を再表示する。 */
 	virtual void NativeConstruct() override;
+	/** @brief 画面を閉じる際にタイトルボタンの購読を解除する。 */
 	virtual void NativeDestruct() override;
 
+	/** @brief タイトルに戻る際に開くレベルのソフト参照。 */
 	UPROPERTY(EditDefaultsOnly, Category = "Climb|Result")
 	TSoftObjectPtr<UWorld> TitleLevelAsset = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/Maps/LV_Title.LV_Title")));
 
 	// 2026.12.11 李奕勋 start
 	// UPROPERTY(meta = (BindWidgetOptional))
+	/** @brief 確定したクリア時間の表示欄。 */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Txt_ResultTime;
 	// 2026.12.11 李奕勋 end
 
 	// 2026.12.11 李奕勋 start
 	// UPROPERTY(meta = (BindWidgetOptional))
+	/** @brief 結果に含まれる落下回数の表示欄。 */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Txt_FallCount;
 	// 2026.12.11 李奕勋 end
 
 	// 2026.12.11 李奕勋 start
 	// UPROPERTY(meta = (BindWidgetOptional))
+	/** @brief タイトルへ戻る操作を受け付けるボタン。 */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Btn_ReturnToTitle;
 	// 2026.12.11 李奕勋 end
 
 private:
+	/** @brief 画面を再構築しても保持するクリア秒数。 */
 	float ResultSeconds = 0.0f;
+	/** @brief 表示用に負数を除いた落下回数。 */
 	int32 ResultFallCount = 0;
 };
+// 2026.12.18 李奕勋 end

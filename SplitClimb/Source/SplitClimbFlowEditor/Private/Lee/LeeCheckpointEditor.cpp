@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/LeeCheckpointEditor.h"
 
 #include "CollisionQueryParams.h"
@@ -24,11 +25,13 @@
 
 namespace LeeCheckpointEditor
 {
+/** @brief 現在編集中のワールドをエディタから取得する。 */
 UWorld* GetWorld()
 {
 	return GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 }
 
+/** @brief マップの指定を優先し、未指定ならプロジェクト既定のゲームモードを解決する。 */
 const AGameModeBase* GetGameMode(UWorld& World)
 {
 	const AWorldSettings* WorldSettings = World.GetWorldSettings();
@@ -40,12 +43,14 @@ const AGameModeBase* GetGameMode(UWorld& World)
 	return ModeClass ? ModeClass->GetDefaultObject<AGameModeBase>() : nullptr;
 }
 
+/** @brief 編集中のマップへの所属、PIE の停止、レベルのロック状態を確認する。 */
 bool CanEdit(const AActor* Actor)
 {
 	return IsValid(Actor) && GEditor && !GEditor->PlayWorld && Actor->GetWorld() == GetWorld()
 		&& !FLevelUtils::IsLevelLocked(Actor->GetLevel());
 }
 
+/** @brief エディタ上の選択を対象アクタと指定部品に合わせる。 */
 void Select(AActor& Actor, USceneComponent* Component)
 {
 	if (GEditor && Actor.GetWorld() == GetWorld() && !GEditor->PlayWorld)
@@ -60,12 +65,14 @@ void Select(AActor& Actor, USceneComponent* Component)
 	}
 }
 
+/** @brief チェックポイントの復帰位置を示す部品をリフレクション経由で取得する。 */
 USceneComponent* GetSpawnPoint(ALeeClimbCheckpoint& Checkpoint)
 {
 	const FObjectProperty* Property = FindFieldChecked<FObjectProperty>(ALeeClimbCheckpoint::StaticClass(), TEXT("SpawnPoint"));
 	return Cast<USceneComponent>(Property->GetObjectPropertyValue_InContainer(&Checkpoint));
 }
 
+/** @brief 変更履歴に記録できる形でチェックポイントの通過順を書き込む。 */
 void SetOrder(ALeeClimbCheckpoint& Checkpoint, int32 Order)
 {
 	FIntProperty* Property = FindFieldChecked<FIntProperty>(ALeeClimbCheckpoint::StaticClass(), TEXT("CheckpointOrder"));
@@ -76,12 +83,14 @@ void SetOrder(ALeeClimbCheckpoint& Checkpoint, int32 Order)
 	Checkpoint.PostEditChangeProperty(Event);
 }
 
+/** @brief 落下領域が優先する復帰先を読み取る。 */
 ALeeClimbCheckpoint* GetFallTarget(ALeeClimbFallZone& Zone)
 {
 	const FObjectProperty* Property = FindFieldChecked<FObjectProperty>(ALeeClimbFallZone::StaticClass(), TEXT("OverrideTargetCheckpoint"));
 	return Cast<ALeeClimbCheckpoint>(Property->GetObjectPropertyValue_InContainer(&Zone));
 }
 
+/** @brief 落下領域の復帰先を変更し、エディタに通知する。 */
 void SetFallTarget(ALeeClimbFallZone& Zone, ALeeClimbCheckpoint* Target)
 {
 	FObjectProperty* Property = FindFieldChecked<FObjectProperty>(ALeeClimbFallZone::StaticClass(), TEXT("OverrideTargetCheckpoint"));
@@ -92,6 +101,7 @@ void SetFallTarget(ALeeClimbFallZone& Zone, ALeeClimbCheckpoint* Target)
 	Zone.PostEditChangeProperty(Event);
 }
 
+/** @brief 歩行可能な面でカプセルの収まりを確認し、一意の識別子と次の順番で配置する。 */
 ALeeClimbCheckpoint* Place(UWorld& World, const FVector& Origin, const FVector& Direction, FText& Result)
 {
 	ULevel* Level = World.GetCurrentLevel();
@@ -121,6 +131,7 @@ ALeeClimbCheckpoint* Place(UWorld& World, const FVector& Origin, const FVector& 
 	}
 
 	/** @brief プレイヤーと同じカプセルおよび応答設定で足場と頭上の空間を確認する。 */
+	/** @brief 表示用メッシュへの命中だけでは立てるとは限らないため、実際のキャラクターと同じカプセルで床を探す。 */
 	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight());
 	const ECollisionChannel Channel = Capsule->GetCollisionObjectType();
 	const FCollisionResponseParams Response(Capsule->GetCollisionResponseToChannels());
@@ -257,3 +268,4 @@ AActor* PlaceZone(UWorld& World, EPlacementKind Kind, const FVector& Origin, con
 	return Zone;
 }
 }
+// 2026.12.18 李奕勋 end

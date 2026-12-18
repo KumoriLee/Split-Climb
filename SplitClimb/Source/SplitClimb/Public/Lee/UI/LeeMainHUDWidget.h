@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #pragma once
 
 #include "CoreMinimal.h"
@@ -40,19 +41,26 @@ protected:
 	// 2026.12.11 李奕勋 start
 	// virtual TSharedRef<SWidget> RebuildWidget() override;
 	// 2026.12.11 李奕勋 end
+	/** @brief HUD を入力に干渉しない状態にして保持中の時間を反映する。 */
 	virtual void NativeConstruct() override;
 
+	/**
+	 * @brief 経過時間の変更をブループリント側の表示処理へ通知する。
+	 * @param Seconds 登攀開始からの経過秒数。
+	 */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Climb|HUD")
 	void BP_OnClimbTimeUpdated(float Seconds);
 
 	// 2026.12.11 李奕勋 start
 	// UPROPERTY(meta = (BindWidgetOptional))
+	/** @brief 分と秒に整形した経過時間の表示欄。 */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Txt_ClimbTime;
 	// 2026.12.11 李奕勋 end
 
 	// 2026.12.11 李奕勋 start
 	// UPROPERTY(meta = (BindWidgetOptional))
+	/** @brief 台詞の表示と終了を受け取る子ウィジェット。 */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<ULeeSubtitleWidget> SubtitleWidget;
 	// 2026.12.11 李奕勋 end
@@ -64,5 +72,7 @@ private:
 	// TSubclassOf<ULeeSubtitleWidget> SubtitleWidgetClass;
 	// 2026.12.11 李奕勋 end
 
+	/** @brief 画面再構築後にも反映する経過秒数。 */
 	float ClimbTimeSeconds = 0.0f;
 };
+// 2026.12.18 李奕勋 end

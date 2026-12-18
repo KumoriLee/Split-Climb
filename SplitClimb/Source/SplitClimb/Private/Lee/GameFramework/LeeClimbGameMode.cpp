@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/GameFramework/LeeClimbGameMode.h"
 
 #include "Blueprint/UserWidget.h"
@@ -25,14 +26,21 @@ DEFINE_LOG_CATEGORY_STATIC(LogLeeClimbGameMode, Log, All);
 
 namespace
 {
+	/** @brief 登攀時間を画面に反映する間隔（秒）。 */
 	constexpr float HUDRefreshInterval = 0.1f;
 
+	/**
+	 * @brief 無効なチェックポイントも比較できるように順番を取得する。
+	 * @param Checkpoint 対象のチェックポイント。
+	 * @return 有効な地点の順番。無効なら INDEX_NONE。
+	 */
 	int32 GetOrder(const ALeeClimbCheckpoint* Checkpoint)
 	{
 		return IsValid(Checkpoint) ? Checkpoint->GetCheckpointOrder() : INDEX_NONE;
 	}
 }
 
+/** @brief 登攀用のポーンと楽曲・台詞の管理コンポーネントを設定する。 */
 ALeeClimbGameMode::ALeeClimbGameMode()
 {
 	DefaultPawnClass = AClimbCharacter::StaticClass();
@@ -47,6 +55,7 @@ ALeeClimbGameMode::ALeeClimbGameMode()
 
 // 2026.12.16 Tanimura start------------------------------------------------
 // 2P 以降のローカルプレイヤーは 1P のキャラクターを共有するため Pawn をスポーンしない
+/** @brief 追加のローカルプレイヤーによるポーンの重複生成を防ぐ。 */
 UClass* ALeeClimbGameMode::GetDefaultPawnClassForController_Implementation(AController* InController)
 {
 	if (const APlayerController* PlayerController = Cast<APlayerController>(InController)) {
@@ -60,6 +69,7 @@ UClass* ALeeClimbGameMode::GetDefaultPawnClassForController_Implementation(ACont
 }
 // 2026.12.16 Tanimura end--------------------------------------------------
 
+/** @brief ローカルプレイヤーの操作開始に合わせて初回開始と再開を振り分ける。 */
 void ALeeClimbGameMode::FinishRestartPlayer(AController* NewPlayer, const FRotator& StartRotation)
 {
 	Super::FinishRestartPlayer(NewPlayer, StartRotation);
@@ -84,6 +94,7 @@ void ALeeClimbGameMode::FinishRestartPlayer(AController* NewPlayer, const FRotat
 	}
 }
 
+/** @brief 復帰予約と計時更新を止め、画面上のウィジェットを取り除く。 */
 void ALeeClimbGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(RespawnTimer);
@@ -100,6 +111,7 @@ void ALeeClimbGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+/** @brief 計時、画面表示、台詞と楽曲を開始し、開始位置の領域を再評価する。 */
 void ALeeClimbGameMode::StartClimb(APlayerController& PlayerController)
 {
 	ClimbStartTime = GetWorld()->GetTimeSeconds();
@@ -130,6 +142,7 @@ void ALeeClimbGameMode::StartClimb(APlayerController& PlayerController)
 	ALeeClimbTriggerVolume::RefreshForCharacter(ActiveCharacter.Get());
 }
 
+/** @brief 登攀中の操作対象と実際に所有されているポーンが一致するか確認する。 */
 bool ALeeClimbGameMode::CanAcceptTrigger(const ACharacter* Character) const
 {
 	const APlayerController* PlayerController = ActiveController.Get();
@@ -137,6 +150,7 @@ bool ALeeClimbGameMode::CanAcceptTrigger(const ACharacter* Character) const
 		&& PlayerController && Character == PlayerController->GetPawn();
 }
 
+/** @brief 初訪問と再訪問を区別し、先の地点に進んだ時だけ復帰先を更新する。 */
 void ALeeClimbGameMode::NotifyCheckpointActivated(ACharacter* Character, ALeeClimbCheckpoint* Checkpoint)
 {
 	if (!CanAcceptTrigger(Character) || !IsValid(Checkpoint) || Checkpoint->GetWorld() != GetWorld())
@@ -164,6 +178,7 @@ void ALeeClimbGameMode::NotifyCheckpointActivated(ACharacter* Character, ALeeCli
 		Checkpoint->GetCheckpointId(), PreviousOrder);
 }
 
+/** @brief 重複した落下通知を防ぐため復帰中に切り替えて処理を予約する。 */
 void ALeeClimbGameMode::RequestFallRespawn(ACharacter* Character, ALeeClimbCheckpoint* OverrideTarget, FName FallTag)
 {
 	if (!CanAcceptTrigger(Character))
@@ -176,6 +191,7 @@ void ALeeClimbGameMode::RequestFallRespawn(ACharacter* Character, ALeeClimbCheck
 	RespawnTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ALeeClimbGameMode::ProcessPendingRespawn);
 }
 
+/** @brief 指定地点、現在地、開始地点の順に復帰を試し、成功した地点で進行を確定する。 */
 void ALeeClimbGameMode::ProcessPendingRespawn()
 {
 	if (MatchPhase != ELeeMatchPhase::Respawning)
@@ -201,6 +217,7 @@ void ALeeClimbGameMode::ProcessPendingRespawn()
 	}
 
 	const int32 PreviousOrder = GetOrder(CurrentCheckpoint.Get());
+	/** @brief 有効な下位指定を先に試し、現在地でも復帰できなければ開始地点まで候補を広げる。 */
 	TArray<ALeeClimbCheckpoint*, TInlineAllocator<2>> Candidates;
 	if (ALeeClimbCheckpoint* OverrideTarget = Request.OverrideTarget.Get(); OverrideTarget
 		&& OverrideTarget->GetWorld() == GetWorld() && OverrideTarget->GetCheckpointOrder() < PreviousOrder)
@@ -273,6 +290,7 @@ void ALeeClimbGameMode::ProcessPendingRespawn()
 	ALeeClimbTriggerVolume::RefreshForCharacter(NewCharacter, ResolvedCheckpoint);
 }
 
+/** @brief 新しいポーンへの操作移行に成功してから以前のキャラクターを破棄する。 */
 ACharacter* ALeeClimbGameMode::TryRespawnAt(APlayerController& PlayerController, ACharacter& PreviousCharacter, const FTransform& Transform)
 {
 	if (!IsValid(&PreviousCharacter) || PlayerController.GetPawn() != &PreviousCharacter)
@@ -289,6 +307,7 @@ ACharacter* ALeeClimbGameMode::TryRespawnAt(APlayerController& PlayerController,
 		return nullptr;
 	}
 
+	/** @brief 操作権の移行に失敗した時に戻せるよう、ここでは元のポーンを残しておく。 */
 	PlayerController.Possess(NewCharacter);
 	if (PlayerController.GetPawn() != NewCharacter || !IsValid(NewCharacter))
 	{
@@ -308,6 +327,7 @@ ACharacter* ALeeClimbGameMode::TryRespawnAt(APlayerController& PlayerController,
 	return NewCharacter;
 }
 
+/** @brief 以前の移動監視を解除し、操作対象と落下開始高度を更新する。 */
 void ALeeClimbGameMode::ObserveCharacter(ACharacter* Character)
 {
 	if (ACharacter* PreviousCharacter = ActiveCharacter.Get())
@@ -326,6 +346,7 @@ void ALeeClimbGameMode::ObserveCharacter(ACharacter* Character)
 	}
 }
 
+/** @brief 落下開始と終了を検出し、ステージの規則に応じて着地を処理する。 */
 void ALeeClimbGameMode::OnCharacterMovementModeChanged(ACharacter* Character, EMovementMode PreviousMovementMode, uint8)
 {
 	if (!CanAcceptTrigger(Character))
@@ -396,6 +417,7 @@ void ALeeClimbGameMode::ResolveTowerLanding(ACharacter& Character, double Distan
 }
 // 2026.12.14 李奕勋 end
 
+/** @brief 経過時間を確定してクリア演出とリザルト表示へ移る。 */
 void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
 {
 	if (!CanAcceptTrigger(Character))
@@ -403,6 +425,7 @@ void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
 		return;
 	}
 
+	/** @brief クリア後の時刻取得は確定値を参照するため、進行状態を変更する前に計時を止める。 */
 	ClearedTime = GetElapsedClimbSeconds();
 	MatchPhase = ELeeMatchPhase::StageCleared;
 	GetWorldTimerManager().ClearTimer(HUDTimer);
@@ -436,6 +459,7 @@ void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
 	}
 }
 
+/** @brief 有効な操作対象からの空でない演出タグを受け付ける。 */
 void ALeeClimbGameMode::NotifyNarrativeTrigger(ACharacter* Character, FName Tag)
 {
 	if (CanAcceptTrigger(Character) && !Tag.IsNone())
@@ -444,6 +468,7 @@ void ALeeClimbGameMode::NotifyNarrativeTrigger(ACharacter* Character, FName Tag)
 	}
 }
 
+/** @brief 登攀中と復帰中は開始時刻との差、それ以外は確定値を返す。 */
 float ALeeClimbGameMode::GetElapsedClimbSeconds() const
 {
 	const UWorld* World = GetWorld();
@@ -454,6 +479,7 @@ float ALeeClimbGameMode::GetElapsedClimbSeconds() const
 	return ClearedTime;
 }
 
+/** @brief 計測した経過秒数を登攀画面に送る。 */
 void ALeeClimbGameMode::RefreshMainHUDTime()
 {
 	if (MainHUD)
@@ -462,6 +488,7 @@ void ALeeClimbGameMode::RefreshMainHUDTime()
 	}
 }
 
+/** @brief 指定された曲へステージ設定の時間で切り替える。 */
 void ALeeClimbGameMode::PlayBgm(USoundBase* Sound)
 {
 	if (Sound)
@@ -470,6 +497,7 @@ void ALeeClimbGameMode::PlayBgm(USoundBase* Sound)
 	}
 }
 
+/** @brief 地点の前後関係と落下回数を演出の選択条件にまとめる。 */
 void ALeeClimbGameMode::TriggerNarrative(ELeeNarrativeTriggerType TriggerType, FName TargetId, int32 PreviousOrder)
 {
 	FLeeNarrativeEventContext Context;
@@ -480,3 +508,4 @@ void ALeeClimbGameMode::TriggerNarrative(ELeeNarrativeTriggerType TriggerType, F
 	Context.PreviousCheckpointOrder = PreviousOrder;
 	NarrativeComponent->Trigger(Context);
 }
+// 2026.12.18 李奕勋 end

@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "CoreMinimal.h"
 #include "Editor.h"
 #include "EditorModeRegistry.h"
@@ -18,12 +19,17 @@
 
 namespace
 {
+	/** @brief ステージ進行編集タブの登録名。 */
 	const FName FlowTabId(TEXT("LeeStageFlow"));
 
+	/** @brief 同じタブ内で切り替える編集ページ。 */
 	enum class EFlowPage : uint8
 	{
+		/** @brief チェックポイントと各領域の配置・検証。 */
 		Checkpoints,
+		/** @brief 台詞と字幕の編集。 */
 		Narrative,
+		/** @brief 楽曲ライブラリと割り当ての編集。 */
 		Music
 	};
 
@@ -34,6 +40,7 @@ namespace
 		SLATE_BEGIN_ARGS(SLeeStageFlow) {}
 		SLATE_END_ARGS()
 
+		/** @brief 三つの編集ページの切替ボタンを作り、マップ変更を監視する。 */
 		void Construct(const FArguments&)
 		{
 			ChildSlot
@@ -65,11 +72,13 @@ namespace
 			ShowPage();
 		}
 
+		/** @brief パネルの破棄時にマップ変更の購読を解除する。 */
 		virtual ~SLeeStageFlow() override
 		{
 			FEditorDelegates::MapChange.RemoveAll(this);
 		}
 
+		/** @brief マップ変更中の再構築を避け、次の更新で開いていたページを作り直す。 */
 		virtual void Tick(const FGeometry&, double, float) override
 		{
 			if (bRecreatePage)
@@ -80,6 +89,12 @@ namespace
 		}
 
 	private:
+		/**
+		 * @brief 現在のページを二重に開けない切替ボタンを作る。
+		 * @param Label ボタンの表示名。
+		 * @param Page 切替先の編集ページ。
+		 * @return 指定ページへ切り替えるボタン。
+		 */
 		TSharedRef<SWidget> MakePageButton(const FText& Label, EFlowPage Page)
 		{
 			return SNew(SButton)
@@ -93,6 +108,7 @@ namespace
 				});
 		}
 
+		/** @brief 以前のページを外して選択された編集画面を生成する。 */
 		void ShowPage()
 		{
 			PageContent->SetContent(SNullWidget::NullWidget);
@@ -110,6 +126,10 @@ namespace
 			}
 		}
 
+		/**
+		 * @brief マップが切り替わった後のページ再生成を予約する。
+		 * @param Flags マップ変更の種別を表すフラグ。
+		 */
 		void OnMapChange(uint32 Flags)
 		{
 			if (Flags & (MapChangeEventFlags::WorldTornDown | MapChangeEventFlags::NewMap))
@@ -120,8 +140,11 @@ namespace
 			}
 		}
 
+		/** @brief 選択中のページを差し替える表示枠。 */
 		TSharedPtr<SBox> PageContent;
+		/** @brief 現在開いているページの種類。 */
 		EFlowPage ActivePage = EFlowPage::Checkpoints;
+		/** @brief 次の更新でマップ固有の内容を作り直す要求。 */
 		bool bRecreatePage = false;
 	};
 }
@@ -130,6 +153,7 @@ namespace
 class FSplitClimbFlowEditorModule final : public IModuleInterface
 {
 public:
+	/** @brief 配置モード、編集タブとメニューへの入口を登録する。 */
 	virtual void StartupModule() override
 	{
 		FEditorModeRegistry::Get().RegisterMode<FLeeCheckpointPlacementMode>(FLeeCheckpointPlacementMode::Id);
@@ -144,6 +168,7 @@ public:
 			FConsoleCommandDelegate::CreateStatic(&FSplitClimbFlowEditorModule::OpenTab));
 	}
 
+	/** @brief 配置を終了し、タブやメニューなどの登録を解除する。 */
 	virtual void ShutdownModule() override
 	{
 		if (OpenCommand)
@@ -167,11 +192,16 @@ public:
 	}
 
 private:
+	/** @brief ステージ進行タブを開くか既存のタブを前面に出す。 */
 	static void OpenTab()
 	{
 		FGlobalTabmanager::Get()->TryInvokeTab(FlowTabId);
 	}
 
+	/**
+	 * @brief ページ切替パネルを格納するタブを生成する。
+	 * @return ステージ進行編集用のドッキングタブ。
+	 */
 	TSharedRef<SDockTab> SpawnTab(const FSpawnTabArgs&)
 	{
 		return SNew(SDockTab)
@@ -187,6 +217,7 @@ private:
 			];
 	}
 
+	/** @brief レベルエディタから進行編集タブを開く操作を追加する。 */
 	void RegisterMenus()
 	{
 		FToolMenuOwnerScoped Owner(this);
@@ -200,10 +231,13 @@ private:
 			FUIAction(FExecuteAction::CreateStatic(&FSplitClimbFlowEditorModule::OpenTab)));
 	}
 
+	/** @brief メニュー初期化の購読解除に使うハンドル。 */
 	FDelegateHandle MenuStartupHandle;
+	/** @brief 編集タブを起動するコンソールコマンド。 */
 	IConsoleCommand* OpenCommand = nullptr;
 };
 
 IMPLEMENT_MODULE(FSplitClimbFlowEditorModule, SplitClimbFlowEditor)
 
 #undef LOCTEXT_NAMESPACE
+// 2026.12.18 李奕勋 end

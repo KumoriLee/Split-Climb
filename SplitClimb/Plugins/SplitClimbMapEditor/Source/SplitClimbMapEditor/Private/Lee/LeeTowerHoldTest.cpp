@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/LeeTowerHolds.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -20,6 +21,8 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeeTowerHoldTest, "SplitClimb.Editor.TowerHolds",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
+/// @param Parameters 自動テスト実行時に渡される引数。
+/// @return 検証を通過した場合または実行対象外の場合は true。
 /** @brief 専用の無人プロセスで一時マップだけを使用する。 */
 bool FLeeTowerHoldTest::RunTest(const FString& Parameters)
 {
@@ -102,6 +105,7 @@ bool FLeeTowerHoldTest::RunTest(const FString& Parameters)
 				return FVector2D(Extent.X * 2., Extent.Z * 2.).Equals(Expected.Size, .01)
 					&& LeeClimbSurfaceBake::ReadPlaneWorldTriangles(Actor, Triangles) && !Triangles.IsEmpty();
 			};
+			/** @brief 変更直後、取り消し後、再実行後の三段階で同じ読み取り手順を使って値を照合する。 */
 			if (!TestTrue(Label + TEXT(" apply"), Verify(Edited))
 				|| !TestTrue(Label + TEXT(" undo"), GEditor->UndoTransaction() && Verify(Initial))
 				|| !TestTrue(Label + TEXT(" redo"), GEditor->RedoTransaction() && Verify(Edited))) return false;
@@ -153,6 +157,7 @@ bool FLeeTowerHoldTest::RunTest(const FString& Parameters)
 					FVector(1, S.Size.X / 53., S.Size.Y / 43.), .001));
 			}
 			const int32 AfterPlacement = ActorCount();
+			/** @brief 固定岩と付属部品を含む配置全体が一回の取り消しで戻ることを確認する。 */
 			if (!TestTrue(TEXT("Undo placement"), GEditor->UndoTransaction())) return false;
 			TestEqual(TEXT("No leftover parts"), ActorCount(), Before);
 			if (!TestTrue(TEXT("Redo placement"), GEditor->RedoTransaction())) return false;
@@ -250,3 +255,4 @@ bool FLeeTowerHoldTest::RunTest(const FString& Parameters)
 }
 // 2026.12.17 Lee end
 #endif
+// 2026.12.18 李奕勋 end

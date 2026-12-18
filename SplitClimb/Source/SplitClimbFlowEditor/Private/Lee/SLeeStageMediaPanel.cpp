@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "SLeeStageMediaPanel.h"
 
 #include "AssetRegistry/AssetData.h"
@@ -40,16 +41,33 @@
 
 namespace LeeStageMedia
 {
+/**
+ * @brief 文字列を Slate の表示用テキストに変換する。
+ * @param String 表示する文字列。
+ * @return 指定文字列の表示テキスト。
+ */
 FText Text(const FString& String)
 {
 	return FText::FromString(String);
 }
 
+/**
+ * @brief 幅に合わせて折り返す説明欄を作る。
+ * @param String 表示する文字列。
+ * @return 自動改行を有効にしたラベル。
+ */
 TSharedRef<SWidget> Label(const FString& String)
 {
 	return SNew(STextBlock).Text(Text(String)).AutoWrapText(true);
 }
 
+/**
+ * @brief 実行処理と有効状態をボタンに結び付ける。
+ * @param Caption 表示する操作名。
+ * @param Execute クリック時に呼び出す処理。
+ * @param bEnabled ボタン操作を許可するか。
+ * @return 指定された処理を起動するボタン。
+ */
 TSharedRef<SWidget> Action(const FString& Caption, TFunction<void()> Execute, bool bEnabled = true)
 {
 	return SNew(SButton).Text(Text(Caption)).IsEnabled(bEnabled)
@@ -60,16 +78,30 @@ TSharedRef<SWidget> Action(const FString& Caption, TFunction<void()> Execute, bo
 		});
 }
 
+/**
+ * @brief 横並びの操作欄に内容幅のボタンを追加する。
+ * @param Bar ボタンを並べる横方向の枠。
+ * @param Button 追加するボタン。
+ */
 void AddButton(const TSharedRef<SHorizontalBox>& Bar, TSharedRef<SWidget> Button)
 {
 	Bar->AddSlot().AutoWidth().Padding(2)[Button];
 }
 
+/**
+ * @brief 試遊中のワールドを編集対象から除外する。
+ * @return 編集中のワールド。PIE 中や取得失敗時は nullptr。
+ */
 UWorld* EditorWorld()
 {
 	return GEditor && !GEditor->PlayWorld ? GEditor->GetEditorWorldContext().World() : nullptr;
 }
 
+/**
+ * @brief マップに適用される登攀用ゲームモードを調べる。
+ * @param World 対象マップのワールド。
+ * @return 対象の既定オブジェクト。型が異なる場合は nullptr。
+ */
 const ALeeClimbGameMode* ModeFor(UWorld* World)
 {
 	return World ? Cast<ALeeClimbGameMode>(LeeCheckpointEditor::GetGameMode(*World)) : nullptr;
@@ -79,23 +111,44 @@ const ALeeClimbGameMode* ModeFor(UWorld* World)
 class SMediaPage : public SCompoundWidget, public FSelfRegisteringEditorUndoClient
 {
 protected:
+	/** @brief ページ更新時に内容を差し替える枠。 */
 	TSharedPtr<SBox> Body;
+	/** @brief 現在のページを構成した編集ワールド。 */
 	TWeakObjectPtr<UWorld> World;
+	/** @brief 現在参照しているテーブルまたは音響設定。 */
 	TWeakObjectPtr<UObject> Asset;
+	/** @brief このページが開始した試聴音源。 */
 	TWeakObjectPtr<UAudioComponent> Preview;
+	/** @brief 次回の更新でページを再構成する要求。 */
 	bool bRefresh = true;
 
+	/**
+	 * @brief ページごとに編集対象のアセットを解決する。
+	 * @param Mode マップに適用される登攀ゲームモードの既定値。
+	 * @return 編集するアセット。未設定なら nullptr。
+	 */
 	virtual UObject* Resolve(const ALeeClimbGameMode* Mode) const = 0;
+	/**
+	 * @brief 現在の対象に応じたページの内容を組み立てる。
+	 * @return ページ本体のウィジェット。
+	 */
 	virtual TSharedRef<SWidget> Build() = 0;
+	/** @brief 対象変更時に派生ページ固有の選択を解除する。 */
 	virtual void ResetSelection() {}
+	/** @brief 試聴終了時に派生ページの同期表示を解除する。 */
 	virtual void EndPreview() {}
 
+	/**
+	 * @brief ページ作成後も同じワールドとアセットを編集しているか確認する。
+	 * @return 現在の対象と一致する場合は true。
+	 */
 	bool HasCurrentAsset() const
 	{
 		UWorld* Current = EditorWorld();
 		return Current && World.Get() == Current && Asset.IsValid() && Asset.Get() == Resolve(ModeFor(Current));
 	}
 
+	/** @brief このページの試聴を止めて同期表示も終了する。 */
 	void Stop()
 	{
 		if (UAudioComponent* Component = Preview.Get())
@@ -106,6 +159,10 @@ protected:
 		EndPreview();
 	}
 
+	/**
+	 * @brief 前の試聴を停止し、現在の対象に対する音声だけを再生する。
+	 * @param Sound 再生対象の音源。
+	 */
 	void Play(USoundBase* Sound)
 	{
 		Stop();
@@ -115,6 +172,7 @@ protected:
 		}
 	}
 
+	/** @brief ページの表示枠とマップ変更・試遊開始の監視を準備する。 */
 	void Initialize()
 	{
 		ChildSlot[SAssignNew(Body, SBox).Padding(6)];
@@ -123,6 +181,7 @@ protected:
 		Refresh();
 	}
 
+	/** @brief 編集対象が変わった時に試聴と選択を解除してページを再構築する。 */
 	void Refresh()
 	{
 		UWorld* Current = EditorWorld();
@@ -161,6 +220,10 @@ protected:
 		Body->SetContent(Page);
 	}
 
+	/**
+	 * @brief マップ変更に伴って編集対象を再確認する。
+	 * @param Flags マップ変更の種別を表すフラグ。
+	 */
 	void OnMapChange(uint32 Flags)
 	{
 		if (Flags & (MapChangeEventFlags::NewMap | MapChangeEventFlags::WorldTornDown))
@@ -170,11 +233,21 @@ protected:
 		}
 	}
 
+	/** @brief 試遊開始前にエディタの試聴を停止する。 */
 	void OnPlay(bool) { Stop(); }
+	/**
+	 * @brief 取り消し成功時にページ更新を予約する。
+	 * @param bSuccess 操作が成功した場合は true。
+	 */
 	void PostUndo(bool bSuccess) override { bRefresh |= bSuccess; }
+	/**
+	 * @brief 再実行成功時にページ更新を予約する。
+	 * @param bSuccess 操作が成功した場合は true。
+	 */
 	void PostRedo(bool bSuccess) override { bRefresh |= bSuccess; }
 
 public:
+	/** @brief ページ破棄時に試聴とイベント購読を終了する。 */
 	virtual ~SMediaPage() override
 	{
 		FEditorDelegates::MapChange.RemoveAll(this);
@@ -182,6 +255,12 @@ public:
 		Stop();
 	}
 
+	/**
+	 * @brief 保留中の表示更新と編集対象の変更を処理する。
+	 * @param Geometry ウィジェットの配置と大きさ。
+	 * @param Time 現在の Slate 時刻（秒）。
+	 * @param Delta 前回の更新からの経過秒数。
+	 */
 	virtual void Tick(const FGeometry& Geometry, double Time, float Delta) override
 	{
 		SCompoundWidget::Tick(Geometry, Time, Delta);
@@ -193,6 +272,11 @@ public:
 	}
 };
 
+/**
+ * @brief イベント種別を一覧用の名前に変換する。
+ * @param Trigger 表示するイベント種別。
+ * @return 種別を表す表示文字列。
+ */
 const TCHAR* TriggerName(ELeeNarrativeTriggerType Trigger)
 {
 	switch (Trigger)
@@ -210,11 +294,19 @@ const TCHAR* TriggerName(ELeeNarrativeTriggerType Trigger)
 	}
 }
 
+/**
+ * @brief 警告を出さずに指定した台詞行を検索する。
+ * @param Table 台詞の行を保持するデータテーブル。
+ * @param Name 対象の台詞行名。
+ * @return 該当する行。見つからない場合は nullptr。
+ */
 const FLeeVoiceSubtitleRow* FindLine(const UDataTable& Table, FName Name)
 {
 	return Table.FindRow<FLeeVoiceSubtitleRow>(Name, TEXT("LeeStageMedia"), false);
 }
 
+/// @param Line 編集または表示する台詞行。
+/// @return 最初の空でない字幕の抜粋。
 /** @brief 空白の字幕を飛ばし、一覧用に最初の本文を一行で返す。 */
 FText SubtitleExcerpt(const FLeeVoiceSubtitleRow& Line)
 {
@@ -232,6 +324,11 @@ FText SubtitleExcerpt(const FLeeVoiceSubtitleRow& Line)
 	return Text(TEXT("暂无字幕"));
 }
 
+/**
+ * @brief 再生順と行名を使って台詞一覧の順番を決める。
+ * @param Table 台詞の行を保持するデータテーブル。
+ * @return 表示順に並べた行名の配列。
+ */
 TArray<FName> SortedLines(const UDataTable& Table)
 {
 	TArray<FName> Names = Table.GetRowNames();
@@ -252,6 +349,10 @@ TArray<FName> SortedLines(const UDataTable& Table)
 
 using ETableChange = FDataTableEditorUtils::EDataTableChangeInfo;
 
+/// @param Table 台詞の行を保持するデータテーブル。
+/// @param Caption 表示する操作名。
+/// @param Kind テーブルへ通知する変更種別。
+/// @param Change 変更通知の間に実行する書き換え処理。
 /** @brief テーブルを一つのトランザクションで変更し、標準エディタにも通知する。 */
 void ChangeTable(UDataTable& Table, const TCHAR* Caption, ETableChange Kind, TFunctionRef<void()> Change)
 {
@@ -263,12 +364,14 @@ void ChangeTable(UDataTable& Table, const TCHAR* Caption, ETableChange Kind, TFu
 	FDataTableEditorUtils::BroadcastPostChange(&Table, Kind);
 }
 
+/** @brief 台詞の順序、字幕本文と音声を編集・試聴するページ。 */
 class SNarrativePage final : public SMediaPage
 {
 public:
 	SLATE_BEGIN_ARGS(SNarrativePage) {}
 	SLATE_END_ARGS()
 
+	/** @brief 台詞の詳細編集と共通の試聴機能を初期化する。 */
 	void Construct(const FArguments&)
 	{
 		FDetailsViewArgs Args;
@@ -283,6 +386,7 @@ public:
 		Initialize();
 	}
 
+	/** @brief 台詞ページの編集通知を解除する。 */
 	~SNarrativePage() override
 	{
 		if (UDataTable* Table = Observed.Get())
@@ -292,21 +396,40 @@ public:
 	}
 
 private:
+	/** @brief 一覧で選択した行名。 */
 	FName Selected;
+	/** @brief 下書きの元となった行名。 */
 	FName DraftName;
+	/** @brief 台詞行の構造体を編集する詳細ビュー。 */
 	TSharedPtr<IStructureDetailsView> Details;
+	/** @brief 確定前の変更を保持する行データのコピー。 */
 	TSharedPtr<FStructOnScope> Draft;
+	/** @brief 変更通知を監視している台詞テーブル。 */
 	TWeakObjectPtr<UDataTable> Observed;
+	/** @brief 選択行の一覧用抜粋を表示する欄。 */
 	TWeakPtr<STextBlock> SelectedExcerpt;
+	/** @brief 詳細欄の同期をユーザー操作と区別するフラグ。 */
 	bool bUpdatingDetails = false;
+	/** @brief 字幕確定中の通知によるページ再構築を防ぐフラグ。 */
 	bool bCommittingSubtitle = false;
+	/** @brief 新しい台詞の字幕欄へフォーカスを移す要求。 */
 	bool bFocusNewSubtitle = false;
+	/** @brief 再構築後に復元する台詞一覧のスクロール位置。 */
 	float LinesOffset = 0;
+	/** @brief 字幕試聴を開始した時刻（秒）。 */
 	double PreviewStart = 0;
+	/** @brief 試聴用に保持した字幕区間のコピー。 */
 	TArray<FLeeSubtitleSegment> PreviewSegments;
 
+	/**
+	 * @brief 登攀設定から台詞テーブルを参照する。
+	 * @param Mode マップに適用される登攀ゲームモードの既定値。
+	 * @return 設定されたテーブル。参照できなければ nullptr。
+	 */
 	UObject* Resolve(const ALeeClimbGameMode* Mode) const override { return Mode ? Mode->GetNarrativeTable() : nullptr; }
+	/** @brief 試聴に使っていた字幕区間を破棄する。 */
 	void EndPreview() override { PreviewSegments.Reset(); }
+	/** @brief 選択行と一時編集データを解除する。 */
 	void ResetSelection() override
 	{
 		Selected = NAME_None;
@@ -320,6 +443,10 @@ private:
 		Observed.Reset();
 	}
 
+	/**
+	 * @brief 複合テーブルや行の型が異なるテーブルを編集対象から除外する。
+	 * @return 編集可能な台詞テーブル。該当しなければ nullptr。
+	 */
 	UDataTable* CurrentTable() const
 	{
 		UDataTable* Table = Cast<UDataTable>(Asset.Get());
@@ -329,9 +456,15 @@ private:
 
 	// 2026.12.11 李奕勋 startーーーーーーーーーーーーーーーーーーーーーーーーーーー
 	// void OnTableChanged() { bRefresh = true; }
+	/** @brief 字幕本文の確定中を除きテーブルの変更を画面に反映する。 */
 	void OnTableChanged() { bRefresh |= !bCommittingSubtitle; }
 	// 2026.12.11 李奕勋 endーーーーーーーーーーーーーーーーーーーーーーーーーーーー
 
+	/**
+	 * @brief 選択行のコピーを詳細欄の編集対象にする。
+	 * @param Table 台詞の行を保持するデータテーブル。
+	 * @param Line コピーする台詞行。選択解除時は nullptr。
+	 */
 	void SetDraft(const UDataTable& Table, const FLeeVoiceSubtitleRow* Line)
 	{
 		if (Draft && Line && DraftName == Selected && Draft->GetStruct() == Table.GetRowStruct() &&
@@ -351,9 +484,11 @@ private:
 		Details->SetStructureData(Draft);
 	}
 
+	/** @brief 選択行と下書きの型を照合して差分がある場合だけ書き戻す。 */
 	void Commit(const FPropertyChangedEvent&)
 	{
 		UDataTable* Table = CurrentTable();
+		/** @brief 画面更新で選択が変わった後に古い詳細欄から届いた確定通知は書き戻さない。 */
 		if (bUpdatingDetails || !Table || !Draft || DraftName != Selected || Draft->GetStruct() != Table->GetRowStruct()) return;
 		uint8* const* Entry = Table->GetRowMap().Find(Selected);
 		if (!Entry) return;
@@ -368,6 +503,10 @@ private:
 		});
 	}
 
+	/**
+	 * @brief 編集対象を指定した台詞行に切り替える。
+	 * @param Name 対象の台詞行名。
+	 */
 	void Select(FName Name)
 	{
 		if (Selected == Name) return;
@@ -376,6 +515,7 @@ private:
 		bRefresh = true;
 	}
 
+	/** @brief 新しい台詞行を追加して字幕入力の準備をする。 */
 	void AddLine()
 	{
 		UDataTable* Table = CurrentTable();
@@ -401,6 +541,10 @@ private:
 		bFocusNewSubtitle = true;
 	}
 
+	/// @param Value 確定した字幕本文。
+	/// @param CommitType 入力が確定した理由。
+	/// @param Index 編集対象の字幕区間の添字。
+	/// @param BoundDraft 入力欄を作成した時の下書き。
 	/** @brief 編集中の行と字幕を確認し、本文だけを Undo 可能な変更として記録する。 */
 	void CommitSubtitle(const FText& Value, ETextCommit::Type CommitType, int32 Index,
 		TWeakPtr<FStructOnScope> BoundDraft)
@@ -424,6 +568,7 @@ private:
 			return;
 		}
 
+		/** @brief 本文の確定中に入力欄が作り直されないよう、テーブル変更通知による再構築を一時的に抑える。 */
 		TGuardValue<bool> Guard(bCommittingSubtitle, true);
 		ChangeTable(*Table, TEXT("编辑字幕正文"), ETableChange::RowData, [&]
 		{
@@ -459,6 +604,11 @@ private:
 		}
 	}
 
+	/**
+	 * @brief 各字幕区間の本文を個別に編集できる入力欄を並べる。
+	 * @param Line 編集または表示する台詞行。
+	 * @return 字幕区間の編集欄。
+	 */
 	TSharedRef<SWidget> BuildSubtitleEditors(const FLeeVoiceSubtitleRow& Line)
 	{
 		const TSharedRef<SScrollBox> Inputs = SNew(SScrollBox);
@@ -498,6 +648,7 @@ private:
 		return Inputs;
 	}
 
+	/** @brief 選択行をテーブルから取り除いて一覧を更新する。 */
 	void RemoveLine()
 	{
 		UDataTable* Table = CurrentTable();
@@ -509,11 +660,16 @@ private:
 		Select(NAME_None);
 	}
 
+	/**
+	 * @brief 同じイベント種別と対象のグループ内で再生順を入れ替える。
+	 * @param Direction 同じグループ内の移動量。負なら前、正なら後。
+	 */
 	void MoveLine(int32 Direction)
 	{
 		UDataTable* Table = CurrentTable();
 		const FLeeVoiceSubtitleRow* Line = Table ? FindLine(*Table, Selected) : nullptr;
 		if (!Line) return;
+		/** @brief 別のイベントや別の地点の順番は変えず、選択行と同じ再生グループだけを採番する。 */
 		TArray<FName> Group = SortedLines(*Table);
 		Group.RemoveAll([&](FName Name)
 		{
@@ -532,6 +688,7 @@ private:
 		});
 	}
 
+	/** @brief 選択行の音声と字幕を同じ起点から試聴する。 */
 	void PreviewLine()
 	{
 		const UDataTable* Table = CurrentTable();
@@ -543,6 +700,10 @@ private:
 		}
 	}
 
+	/**
+	 * @brief 試聴開始からの経過時間に対応する字幕を探す。
+	 * @return 現在の話者と本文。表示区間外では空。
+	 */
 	FText PreviewText() const
 	{
 		double Elapsed = FPlatformTime::Seconds() - PreviewStart;
@@ -556,9 +717,17 @@ private:
 		return FText::GetEmpty();
 	}
 
+	/**
+	 * @brief 台詞の一覧と詳細編集を並べたページを構成する。
+	 * @return 台詞編集ページの本体。
+	 */
 	TSharedRef<SWidget> Build() override;
 };
 
+/**
+ * @brief テーブルの編集可否を確認し、一覧と選択行の編集欄を作り直す。
+ * @return 台詞編集画面または編集できない理由の表示。
+ */
 TSharedRef<SWidget> SNarrativePage::Build()
 {
 	UDataTable* Table = CurrentTable();
@@ -705,6 +874,11 @@ TSharedRef<SWidget> SNarrativePage::Build()
 		+ SSplitter::Slot().Value(0.58f)[Editor];
 }
 
+/// @param Object 変更通知の発生元。
+/// @param Property 変更対象のプロパティ。
+/// @param Caption 表示する操作名。
+/// @param ChangeType エディタへ通知する変更種別。
+/// @param Change 変更通知の間に実行する書き換え処理。
 /** @brief プロパティの変更を Undo と標準エディタに通知する。 */
 void ChangeProperty(UObject& Object, FProperty& Property, const TCHAR* Caption,
 	EPropertyChangeType::Type ChangeType, TFunctionRef<void()> Change)
@@ -718,17 +892,24 @@ void ChangeProperty(UObject& Object, FProperty& Property, const TCHAR* Caption,
 	Object.PostEditChangeProperty(Event);
 }
 
+/**
+ * @brief ライブラリで扱える音声アセットか調べる。
+ * @param Sound 再生対象の音源。
+ * @return Sound Wave または Sound Cue なら true。
+ */
 bool CanAddToLibrary(const USoundBase* Sound)
 {
 	return Sound && (Sound->IsA<USoundWave>() || Sound->IsA<USoundCue>());
 }
 
+/** @brief 楽曲ライブラリとステージ内の使用箇所を管理するページ。 */
 class SMusicPage final : public SMediaPage
 {
 public:
 	SLATE_BEGIN_ARGS(SMusicPage) {}
 	SLATE_END_ARGS()
 
+	/** @brief 楽曲設定と地点の変更を監視して楽曲ページを初期化する。 */
 	void Construct(const FArguments&)
 	{
 		FCoreUObjectDelegates::OnObjectPropertyChanged.AddSP(this, &SMusicPage::OnPropertyChanged);
@@ -738,6 +919,7 @@ public:
 		Initialize();
 	}
 
+	/** @brief 楽曲ページで登録した変更通知を解除する。 */
 	~SMusicPage() override
 	{
 		if (GEditor)
@@ -750,19 +932,33 @@ public:
 	}
 
 private:
+	/** @brief 楽曲を割り当てられるステージ内の箇所。 */
 	enum class ESlot
 	{
+		/** @brief ステージ開始時の標準曲。 */
 		StageStart,
+		/** @brief 指定した地点で優先する楽曲。 */
 		Checkpoint,
+		/** @brief ステージクリア時の楽曲。 */
 		StageClear
 	};
 
+	/** @brief 次に割り当てるライブラリ内の選択曲。 */
 	TWeakObjectPtr<USoundBase> SelectedSound;
+	/** @brief 音声アセットの選択メニューを開閉するボタン。 */
 	TWeakPtr<SComboButton> AddTrackButton;
+	/** @brief 楽曲一覧のスクロール位置。 */
 	float TracksOffset = 0;
+	/** @brief 割り当て一覧のスクロール位置。 */
 	float SlotsOffset = 0;
 
+	/**
+	 * @brief 登攀設定からステージ音響アセットを参照する。
+	 * @param Mode マップに適用される登攀ゲームモードの既定値。
+	 * @return 割り当てられた音響設定。未設定なら nullptr。
+	 */
 	UObject* Resolve(const ALeeClimbGameMode* Mode) const override { return Mode ? Mode->GetStageAudioConfig() : nullptr; }
+	/** @brief 選択曲と楽曲ページの状態を初期化する。 */
 	void ResetSelection() override
 	{
 		SelectedSound.Reset();
@@ -770,11 +966,19 @@ private:
 		SlotsOffset = 0;
 	}
 
+	/**
+	 * @brief 現在のマップで有効な音響設定を再確認する。
+	 * @return 編集対象の設定。対象が変わっていれば nullptr。
+	 */
 	ULeeStageAudioConfig* CurrentConfig() const
 	{
 		return HasCurrentAsset() ? Cast<ULeeStageAudioConfig>(Asset.Get()) : nullptr;
 	}
 
+	/**
+	 * @brief 音響設定や地点の変更を楽曲表示に反映する。
+	 * @param Object 変更通知の発生元。
+	 */
 	void OnPropertyChanged(UObject* Object, FPropertyChangedEvent&)
 	{
 		const ALeeClimbCheckpoint* Checkpoint = Cast<ALeeClimbCheckpoint>(Object);
@@ -784,8 +988,13 @@ private:
 		}
 	}
 
+	/** @brief アクタ一覧の更新に合わせて割り当て欄を更新する。 */
 	void OnActorListChanged() { bRefresh = true; }
 
+	/**
+	 * @brief 地点の追加や削除に応じて表示更新を予約する。
+	 * @param Actor 編集対象のアクタ。
+	 */
 	void OnActorChanged(AActor* Actor)
 	{
 		if (Actor && Actor->IsA<ALeeClimbCheckpoint>() && Actor->GetWorld() == World.Get())
@@ -794,6 +1003,7 @@ private:
 		}
 	}
 
+	/** @brief 楽曲を追加するアセット選択メニューを閉じる。 */
 	void ClosePicker()
 	{
 		if (const TSharedPtr<SComboButton> Button = AddTrackButton.Pin())
@@ -802,6 +1012,10 @@ private:
 		}
 	}
 
+	/**
+	 * @brief アセット選択の結果から音源を取得して登録する。
+	 * @param Data 選択した音声のアセット情報。
+	 */
 	void AddPickedTrack(const FAssetData& Data)
 	{
 		if (HasCurrentAsset())
@@ -810,6 +1024,10 @@ private:
 		}
 	}
 
+	/**
+	 * @brief ライブラリで扱える音声を選択するメニューを構成する。
+	 * @return 音源のアセット選択欄。
+	 */
 	TSharedRef<SWidget> CreatePicker()
 	{
 		const TArray<const UClass*> AllowedClasses{USoundWave::StaticClass(), USoundCue::StaticClass()};
@@ -819,6 +1037,10 @@ private:
 			FSimpleDelegate::CreateSP(this, &SMusicPage::ClosePicker));
 	}
 
+	/**
+	 * @brief 割り当てに使う曲を切り替える。
+	 * @param Sound 再生対象の音源。
+	 */
 	void SelectSound(USoundBase* Sound)
 	{
 		if (SelectedSound.Get() != Sound)
@@ -829,6 +1051,10 @@ private:
 		}
 	}
 
+	/**
+	 * @brief 重複を避けてステージの楽曲ライブラリに音源を登録する。
+	 * @param Sound 再生対象の音源。
+	 */
 	void AddTrack(USoundBase* Sound)
 	{
 		ULeeStageAudioConfig* Config = CurrentConfig();
@@ -846,6 +1072,7 @@ private:
 		SelectSound(Sound);
 	}
 
+	/** @brief 選択曲をステージの楽曲ライブラリから外す。 */
 	void RemoveTrack()
 	{
 		ULeeStageAudioConfig* Config = CurrentConfig();
@@ -861,6 +1088,12 @@ private:
 		SelectSound(nullptr);
 	}
 
+	/**
+	 * @brief 開始時、地点到達時、クリア時のいずれかの曲を設定または解除する。
+	 * @param Slot 曲を割り当てる箇所の種類。
+	 * @param Checkpoint 地点専用の曲を扱う場合の対象地点。
+	 * @param bClear 現在の割り当てを解除するか。
+	 */
 	void SetSlot(ESlot Slot, ALeeClimbCheckpoint* Checkpoint, bool bClear)
 	{
 		ULeeStageAudioConfig* Config = CurrentConfig();
@@ -904,6 +1137,14 @@ private:
 		}
 	}
 
+	/**
+	 * @brief 割り当て先ごとの選曲、解除、試聴操作をまとめる。
+	 * @param Caption 表示する操作名。
+	 * @param Slot 曲を割り当てる箇所の種類。
+	 * @param Sound 再生対象の音源。
+	 * @param Checkpoint 地点専用の曲を扱う場合の対象地点。
+	 * @return 一つの楽曲割り当て欄。
+	 */
 	TSharedRef<SWidget> BuildSlot(const FString& Caption, ESlot Slot, USoundBase* Sound,
 		ALeeClimbCheckpoint* Checkpoint = nullptr)
 	{
@@ -933,6 +1174,10 @@ private:
 			+ SVerticalBox::Slot().AutoHeight()[Actions];
 	}
 
+	/**
+	 * @brief 利用できる曲とステージ内の割り当て先を並べる。
+	 * @return 楽曲編集画面または設定不足の説明。
+	 */
 	TSharedRef<SWidget> Build() override
 	{
 		ULeeStageAudioConfig* Config = CurrentConfig();
@@ -1038,12 +1283,15 @@ private:
 };
 }
 
+/** @brief 台詞編集用のページを生成する。 */
 TSharedRef<SWidget> CreateLeeNarrativePanel()
 {
 	return SNew(LeeStageMedia::SNarrativePage);
 }
 
+/** @brief 楽曲編集用のページを生成する。 */
 TSharedRef<SWidget> CreateLeeMusicPanel()
 {
 	return SNew(LeeStageMedia::SMusicPage);
 }
+// 2026.12.18 李奕勋 end

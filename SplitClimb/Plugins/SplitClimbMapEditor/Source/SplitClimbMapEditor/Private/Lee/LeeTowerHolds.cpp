@@ -1,3 +1,4 @@
+// 2026.12.18 李奕勋 start
 #include "Lee/LeeTowerHolds.h"
 
 #include "Lee/LeeClimbSurfaceBake.h"
@@ -19,6 +20,7 @@
 // 2026.12.17 Lee start
 namespace LeeTowerHolds
 {
+/** @brief 対象の種類に対応する標準設定を選ぶ。 */
 TConstArrayView<FPreset> Presets(EKind Kind)
 {
 	static const FPreset Fixed[] = {
@@ -91,6 +93,7 @@ TConstArrayView<FPreset> Presets(EKind Kind)
 	return Fixed;
 }
 
+/** @brief 種類に応じて寸法、時間、回転速度と個数の範囲を検証する。 */
 bool FSettings::IsValidInput() const
 {
 	if (Kind == EKind::Wheel)
@@ -103,12 +106,18 @@ bool FSettings::IsValidInput() const
 			&& FMath::IsFinite(RespawnDelay) && RespawnDelay >= .1f));
 }
 
+/**
+ * @brief ゲームモジュールに直接依存せず動的ホールドのクラスを検索する。
+ * @param Kind 操作対象のホールド種別。
+ * @return 読込済みの該当クラス。未解決なら nullptr。
+ */
 static UClass* NativeClass(EKind Kind)
 {
 	return FindObject<UClass>(nullptr, Kind == EKind::Timed
 		? TEXT("/Script/SplitClimb.LeeTimedClimbHold") : TEXT("/Script/SplitClimb.LeeFerrisWheelHold"));
 }
 
+/** @brief 固定型はホールド判定、動的な型はクラスで照合する。 */
 bool Matches(AActor* Actor, EKind Kind)
 {
 	if (!IsValid(Actor) || Actor->IsActorBeingDestroyed()) return false;
@@ -120,11 +129,21 @@ bool Matches(AActor* Actor, EKind Kind)
 /** @brief プラグインからゲームモジュールへ直接依存せず、全プロパティの型を変更前に確認する。 */
 struct FFields
 {
+	/** @brief 崩落時間、両手倍率、復元待ち時間と回転輪の速度、角度、半径に対応する数値プロパティ。 */
 	FFloatProperty *Lifetime, *Dual, *Delay, *Speed, *Angle, *Radius;
+	/** @brief 崩落岩の正面寸法を格納する二次元ベクトルのプロパティ。 */
 	FStructProperty* Size;
+	/** @brief 回転輪に取り付けるグリップ数のプロパティ。 */
 	FIntProperty* Count;
+	/** @brief グリップを直立させる設定のプロパティ。 */
 	FBoolProperty* Upright;
 
+	/**
+	 * @brief 編集対象の種類に応じて必要なプロパティの名前と型を検証する。
+	 * @param Actor 編集対象のアクタ。
+	 * @param Kind 操作対象のホールド種別。
+	 * @return 全項目を安全に参照できれば true。
+	 */
 	bool Bind(AActor& Actor, EKind Kind)
 	{
 		if (Kind == EKind::Fixed || !Matches(&Actor, Kind)) return false;
@@ -146,6 +165,7 @@ struct FFields
 	}
 };
 
+/** @brief 指定種類の動的ホールドから編集可能な値を読み出す。 */
 bool Read(AActor* Actor, FSettings& Out)
 {
 	FFields P{};
@@ -170,6 +190,11 @@ bool Read(AActor* Actor, FSettings& Out)
 	return true;
 }
 
+/**
+ * @brief 現在の編集ワールドとレベルのロック状態を調べる。
+ * @param Level 操作対象のレベル。
+ * @return レベルに書き込める場合は true。
+ */
 static bool Writable(ULevel* Level)
 {
 	UWorld* World = GEditor ? GEditor->GetEditorWorldContext(false).World() : nullptr;
@@ -177,6 +202,13 @@ static bool Writable(ULevel* Level)
 		&& World->GetCurrentLevel() == Level && !FLevelUtils::IsLevelLocked(Level) && Level->bIsVisible;
 }
 
+/**
+ * @brief 照合済みの設定をプロパティに反映して編集通知を送る。
+ * @param Actor 編集対象のアクタ。
+ * @param S アクタに書き込む設定。
+ * @param Error 失敗時に呼び出し元へ返す理由。
+ * @return 書き込みに成功した場合は true。
+ */
 static bool Write(AActor& Actor, const FSettings& S, FString& Error)
 {
 	FFields P{};
@@ -207,6 +239,7 @@ static bool Write(AActor& Actor, const FSettings& S, FString& Error)
 	return true;
 }
 
+/** @brief 編集権と入力値を検証して既存の動的ホールドを更新する。 */
 bool Update(AActor& Actor, const FSettings& S, FString& Error)
 {
 	if (!Writable(Actor.GetLevel()) || !S.IsValidInput() || !Actor.IsEditable())
@@ -218,6 +251,11 @@ bool Update(AActor& Actor, const FSettings& S, FString& Error)
 	return Write(Actor, S, Error);
 }
 
+/**
+ * @brief 塔の素材名から参照パスを組み立てて指定型で読み込む。
+ * @param Name 素材のオブジェクト名。
+ * @return 読み込んだ素材。失敗時は nullptr。
+ */
 template<class T>
 static T* Asset(const FString& Name)
 {
@@ -227,10 +265,19 @@ static T* Asset(const FString& Name)
 /** @brief 今回生成したアクタだけを失敗時に逆順に取り消す。 */
 struct FPlacement
 {
+	/** @brief 一括配置の生成先となるレベル。 */
 	ULevel& Level;
+	/** @brief 途中失敗時に巻き戻すため生成順に記録したアクタ。 */
 	TArray<AActor*> Created;
+	/** @brief 必要な部品の生成と設定がすべて完了したか。 */
 	bool bDone = false;
 
+	/**
+	 * @brief 生成したアクタを失敗時の取り消し対象に追加する。
+	 * @param Class 生成するアクタのクラス。
+	 * @param Transform アクタに適用するワールド変換。
+	 * @return 新しいアクタ。生成失敗時は nullptr。
+	 */
 	AActor* Add(UClass* Class, const FTransform& Transform)
 	{
 		AActor* Actor = GEditor->AddActor(&Level, Class, Transform, true, RF_Transactional, false);
@@ -242,6 +289,7 @@ struct FPlacement
 		return Actor;
 	}
 
+	/** @brief 配置が完了しなかった場合だけ生成順の逆順にアクタを片付ける。 */
 	~FPlacement()
 	{
 		if (!bDone)
@@ -254,6 +302,13 @@ struct FPlacement
 	}
 };
 
+/**
+ * @brief 指定名の部品に表示メッシュを設定する。
+ * @param Actor 編集対象のアクタ。
+ * @param Name メッシュを設定する部品名。
+ * @param Mesh 表示に使う静的メッシュ。
+ * @return 既に同じメッシュの場合も含めて設定済みなら true。
+ */
 static bool SetMesh(AActor& Actor, FName Name, UStaticMesh* Mesh)
 {
 	auto* Component = FindObjectFast<UStaticMeshComponent>(&Actor, Name);
@@ -262,6 +317,13 @@ static bool SetMesh(AActor& Actor, FName Name, UStaticMesh* Mesh)
 	return Component->SetStaticMesh(Mesh) || Component->GetStaticMesh() == Mesh;
 }
 
+/**
+ * @brief 参照先の型が一致するオブジェクトプロパティだけに書き込む。
+ * @param Actor 編集対象のアクタ。
+ * @param Name 参照を書き込むプロパティ名。
+ * @param Object 設定するアセット。
+ * @return 指定のプロパティを設定できれば true。
+ */
 static bool SetAsset(AActor& Actor, FName Name, UObject* Object)
 {
 	auto* Field = FindFProperty<FObjectProperty>(Actor.GetClass(), Name);
@@ -270,6 +332,7 @@ static bool SetAsset(AActor& Actor, FName Name, UObject* Object)
 	return true;
 }
 
+/** @brief 必要な素材を先に確認し、ホールドと付属物を一つの操作として配置する。 */
 AActor* Place(ULevel& Level, const FPreset& Preset, const FSettings& S, FVector Point, UClass* FixedClass, FString& Error)
 {
 	const bool bFixed = S.Kind == EKind::Fixed;
@@ -384,9 +447,11 @@ AActor* Place(ULevel& Level, const FPreset& Preset, const FSettings& S, FVector 
 		LeeMeshKind::SetKind(*Eye, LeeMeshKind::EKind::Decoration, true);
 		if (!Eye->AttachToActor(bFixed ? Hold->GetAttachParentActor() : Hold, FAttachmentTransformRules::KeepWorldTransform)) return nullptr;
 	}
+	/** @brief 固定岩の焼き込みや回転輪の組み立てまで成功した時だけ巻き戻しを解除する。 */
 	Batch.bDone = true;
 	Error.Reset();
 	return Hold;
 }
 }
 // 2026.12.17 Lee end
+// 2026.12.18 李奕勋 end

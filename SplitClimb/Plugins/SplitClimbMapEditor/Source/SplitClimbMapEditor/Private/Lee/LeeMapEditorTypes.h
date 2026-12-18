@@ -1,4 +1,5 @@
 ﻿#pragma once
+// 2026.12.18 李奕勋 start
 
 #include "CoreMinimal.h"
 #include "Delegates/Delegate.h"
@@ -221,6 +222,7 @@ namespace LeeMapEditor
 		{
 			const FVector Up = FVector::ZAxisVector;
 			const double DotNUp = FVector::DotProduct(Normal, Up);
+			/** @brief 法線が鉛直に近いと上方向の面内射影がほぼゼロになるため、別の軸を基準にする。 */
 			if (FMath::Abs(DotNUp) < 0.999)
 			{
 				// 鉛直成分を含む面：縦軸を世界アップの面内射影から採る
@@ -298,3 +300,4 @@ struct FLeeRockAssetEntry
 	FString MeshName;    //!< 表示用メッシュ名（アセット名）
 	bool bMissing = false; //!< アセット欠損フラグ（読み込み時点で未判定の可能性あり）
 };
+// 2026.12.18 李奕勋 end
