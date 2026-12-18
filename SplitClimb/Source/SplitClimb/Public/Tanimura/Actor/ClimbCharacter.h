@@ -51,6 +51,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// 左手の目標位置
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hand")
@@ -112,9 +113,21 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> RightGrabAction;
 
-	// キーボード操作のマッピングコンテキスト
+	// キーボード操作のマッピングコンテキスト（デバッグ用）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> KeyboardMappingContext;
+
+	// 2人分割操作を有効にするか（false でデバッグ用の1人操作）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	bool bUseSplitControl = true;
+
+	// 1P（左腕）用のマッピングコンテキスト
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputMappingContext> LeftPlayerMappingContext;
+
+	// 2P（右腕）用のマッピングコンテキスト
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputMappingContext> RightPlayerMappingContext;
 
 	// 壁登りの調整値
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Climb")
@@ -126,6 +139,9 @@ private:
 	FVector GetShoulderWorldLocation(bool bLeft) const;
 
 	void AddKeyboardMappingContext();
+	void ApplyMappingContext(APlayerController* PlayerController, UInputMappingContext* MappingContext);
+	void SetupSecondPlayerInput();
+	void ClearSecondPlayerBindings();
 
 	void OnLeftHandMove(const FInputActionValue& Value);
 	void OnRightHandMove(const FInputActionValue& Value);
@@ -168,4 +184,7 @@ private:
 
 	// 掴んでいる間の体の速度
 	FVector GrabVelocity = FVector::ZeroVector;
+
+	// 右腕操作を担当する 2P コントローラ
+	TWeakObjectPtr<APlayerController> SecondPlayerController;
 };

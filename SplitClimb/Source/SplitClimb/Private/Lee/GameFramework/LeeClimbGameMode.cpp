@@ -3,6 +3,10 @@
 #include "Blueprint/UserWidget.h"
 #include "CoreGlobals.h"
 #include "Engine/DataTable.h"
+// 2026.12.16 Tanimura start------------------------------------------------
+// 2P のローカルプレイヤー判定に使う
+#include "Engine/LocalPlayer.h"
+// 2026.12.16 Tanimura end--------------------------------------------------
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -40,6 +44,21 @@ ALeeClimbGameMode::ALeeClimbGameMode()
 	BgmComponent = CreateDefaultSubobject<ULeeBgmComponent>(TEXT("StageBgm"));
 	NarrativeComponent = CreateDefaultSubobject<ULeeNarrativeComponent>(TEXT("StageNarrative"));
 }
+
+// 2026.12.16 Tanimura start------------------------------------------------
+// 2P 以降のローカルプレイヤーは 1P のキャラクターを共有するため Pawn をスポーンしない
+UClass* ALeeClimbGameMode::GetDefaultPawnClassForController_Implementation(AController* InController)
+{
+	if (const APlayerController* PlayerController = Cast<APlayerController>(InController)) {
+		if (const ULocalPlayer* LocalPlayer = PlayerController->GetLocalPlayer()) {
+			if (LocalPlayer->GetControllerId() != 0) {
+				return nullptr;
+			}
+		}
+	}
+	return Super::GetDefaultPawnClassForController_Implementation(InController);
+}
+// 2026.12.16 Tanimura end--------------------------------------------------
 
 void ALeeClimbGameMode::FinishRestartPlayer(AController* NewPlayer, const FRotator& StartRotation)
 {
