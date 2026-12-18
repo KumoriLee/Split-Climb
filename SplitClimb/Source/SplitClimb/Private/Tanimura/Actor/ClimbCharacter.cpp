@@ -8,7 +8,9 @@
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -79,6 +81,17 @@ void AClimbCharacter::BeginPlay()
 	if (!ClimbSettings.Get()) {
 		UE_LOG(LogTemp, Warning, TEXT("ClimbSettings is not assigned. Using class defaults."));
 	}
+
+	// 2人とも同じ画面を見るため画面分割を無効化する
+	if (bUseSplitControl && GetWorld() && GetWorld()->GetGameViewport()) {
+		GetWorld()->GetGameViewport()->SetForceDisableSplitscreen(true);
+	}
+}
+
+void AClimbCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ClearSecondPlayerBindings();
+	Super::EndPlay(EndPlayReason);
 }
 
 void AClimbCharacter::Tick(float DeltaSeconds)
@@ -99,9 +112,6 @@ void AClimbCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
-	// キーボード操作を有効にする
-	AddKeyboardMappingContext();
-
 	// Enhanced Input 以外では掌の入力を受け取れない
 	UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(PlayerInputComponent);
 	if (!EnhancedInput) {
@@ -115,25 +125,44 @@ void AClimbCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		return;
 	}
 
-	// 左手の移動
-	EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Triggered, this, &AClimbCharacter::OnLeftHandMove);
-	EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnLeftHandMoveCompleted);
-	EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnLeftHandMoveCompleted);
+	if (bUseSplitControl) {
+		// 1P には左腕用のマッピングコンテキストと左腕入力だけを割り当てる
+		ApplyMappingContext(Cast<APlayerController>(GetController()), LeftPlayerMappingContext);
 
-	// 右手の移動
-	EnhancedInput->BindAction(RightHandMoveAction, ETriggerEvent::Triggered, this, &AClimbCharacter::OnRightHandMove);
-	EnhancedInput->BindAction(RightHandMoveAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnRightHandMoveCompleted);
-	EnhancedInput->BindAction(RightHandMoveAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnRightHandMoveCompleted);
+		EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Triggered, this, &AClimbCharacter::OnLeftHandMove);
+		EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnLeftHandMoveCompleted);
+		EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnLeftHandMoveCompleted);
 
-	// 左手の掴み
-	EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Started, this, &AClimbCharacter::OnLeftGrabStarted);
-	EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnLeftGrabCompleted);
-	EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnLeftGrabCompleted);
+		EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Started, this, &AClimbCharacter::OnLeftGrabStarted);
+		EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnLeftGrabCompleted);
+		EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnLeftGrabCompleted);
 
-	// 右手の掴み
-	EnhancedInput->BindAction(RightGrabAction, ETriggerEvent::Started, this, &AClimbCharacter::OnRightGrabStarted);
-	EnhancedInput->BindAction(RightGrabAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnRightGrabCompleted);
-	EnhancedInput->BindAction(RightGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnRightGrabCompleted);
+		// 2P には右腕入力を割り当てる
+		SetupSecondPlayerInput();
+	} else {
+		// デバッグ用の一人操作マッピングを有効にする
+		AddKeyboardMappingContext();
+
+		// 左手の移動
+		EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Triggered, this, &AClimbCharacter::OnLeftHandMove);
+		EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnLeftHandMoveCompleted);
+		EnhancedInput->BindAction(LeftHandMoveAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnLeftHandMoveCompleted);
+
+		// 右手の移動
+		EnhancedInput->BindAction(RightHandMoveAction, ETriggerEvent::Triggered, this, &AClimbCharacter::OnRightHandMove);
+		EnhancedInput->BindAction(RightHandMoveAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnRightHandMoveCompleted);
+		EnhancedInput->BindAction(RightHandMoveAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnRightHandMoveCompleted);
+
+		// 左手の掴み
+		EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Started, this, &AClimbCharacter::OnLeftGrabStarted);
+		EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnLeftGrabCompleted);
+		EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnLeftGrabCompleted);
+
+		// 右手の掴み
+		EnhancedInput->BindAction(RightGrabAction, ETriggerEvent::Started, this, &AClimbCharacter::OnRightGrabStarted);
+		EnhancedInput->BindAction(RightGrabAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnRightGrabCompleted);
+		EnhancedInput->BindAction(RightGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnRightGrabCompleted);
+	}
 }
 
 void AClimbCharacter::UpdateHandMovement(float DeltaTime)
@@ -184,33 +213,84 @@ FVector AClimbCharacter::GetShoulderWorldLocation(bool bLeft) const
 
 void AClimbCharacter::AddKeyboardMappingContext()
 {
-	// 未設定なら掌の操作を登録できない
-	if (!KeyboardMappingContext) {
-		UE_LOG(LogTemp, Warning, TEXT("KeyboardMappingContext is not assigned"));
+	ApplyMappingContext(Cast<APlayerController>(GetController()), KeyboardMappingContext);
+}
+
+void AClimbCharacter::ApplyMappingContext(APlayerController* PlayerController, UInputMappingContext* MappingContext)
+{
+	if (!MappingContext) {
+		UE_LOG(LogTemp, Warning, TEXT("InputMappingContext is not assigned"));
 		return;
 	}
 
-	// ローカルプレイヤーを持たない場合は入力サブシステムを取得できない
-	APlayerController* PlayerController = Cast<APlayerController>(GetController());
 	if (!PlayerController) {
 		return;
 	}
 
-	// ローカルプレイヤー不在時は入力サブシステムを取得できない
 	ULocalPlayer* LocalPlayer = PlayerController->GetLocalPlayer();
 	if (!LocalPlayer) {
 		return;
 	}
 
-	// Enhanced Input が無効な場合は登録できない
 	UEnhancedInputLocalPlayerSubsystem* InputSubsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer);
 	if (!InputSubsystem) {
 		return;
 	}
 
-	// テンプレートの入力を外し、掌操作だけを有効にする
+	// 既存の入力を外し、対象プレイヤーの操作だけを有効にする
 	InputSubsystem->ClearAllMappings();
-	InputSubsystem->AddMappingContext(KeyboardMappingContext, 0);
+	InputSubsystem->AddMappingContext(MappingContext, 0);
+}
+
+void AClimbCharacter::SetupSecondPlayerInput()
+{
+	UWorld* World = GetWorld();
+	if (!World) {
+		return;
+	}
+
+	// 既存の 2P コントローラを探し、無ければローカルプレイヤーを作成する
+	APlayerController* SecondPC = UGameplayStatics::GetPlayerController(World, 1);
+	if (!SecondPC) {
+		SecondPC = UGameplayStatics::CreatePlayer(World, 1, true);
+	}
+	if (!SecondPC) {
+		UE_LOG(LogTemp, Warning, TEXT("Failed to get or create 2P PlayerController"));
+		return;
+	}
+
+	SecondPlayerController = SecondPC;
+	SecondPC->SetViewTarget(this);
+
+	// 2P に右腕用のマッピングコンテキストを登録する
+	ApplyMappingContext(SecondPC, RightPlayerMappingContext);
+
+	UEnhancedInputComponent* SecondInput = Cast<UEnhancedInputComponent>(SecondPC->InputComponent);
+	if (!SecondInput) {
+		UE_LOG(LogTemp, Warning, TEXT("2P EnhancedInputComponent is not available"));
+		return;
+	}
+
+	// リスポーン時の重複登録を防ぐため既存のバインドを解除する
+	SecondInput->ClearBindingsForObject(this);
+
+	SecondInput->BindAction(RightHandMoveAction, ETriggerEvent::Triggered, this, &AClimbCharacter::OnRightHandMove);
+	SecondInput->BindAction(RightHandMoveAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnRightHandMoveCompleted);
+	SecondInput->BindAction(RightHandMoveAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnRightHandMoveCompleted);
+
+	SecondInput->BindAction(RightGrabAction, ETriggerEvent::Started, this, &AClimbCharacter::OnRightGrabStarted);
+	SecondInput->BindAction(RightGrabAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnRightGrabCompleted);
+	SecondInput->BindAction(RightGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnRightGrabCompleted);
+}
+
+void AClimbCharacter::ClearSecondPlayerBindings()
+{
+	if (APlayerController* SecondPC = SecondPlayerController.Get()) {
+		if (UEnhancedInputComponent* SecondInput = Cast<UEnhancedInputComponent>(SecondPC->InputComponent)) {
+			SecondInput->ClearBindingsForObject(this);
+		}
+	}
+	SecondPlayerController.Reset();
 }
 
 void AClimbCharacter::OnLeftHandMove(const FInputActionValue& Value)
@@ -229,6 +309,11 @@ void AClimbCharacter::OnLeftHandMove(const FInputActionValue& Value)
 
 void AClimbCharacter::OnRightHandMove(const FInputActionValue& Value)
 {
+	// キャラクターの入力が無効化されている間は 2P 入力も受け付けない
+	if (!InputEnabled()) {
+		return;
+	}
+
 	// 2D軸の入力を取得する
 	FVector2D MoveValue = Value.Get<FVector2D>();
 
@@ -267,6 +352,11 @@ void AClimbCharacter::OnLeftGrabCompleted(const FInputActionValue&)
 
 void AClimbCharacter::OnRightGrabStarted(const FInputActionValue&)
 {
+	// キャラクターの入力が無効化されている間は 2P 入力も受け付けない
+	if (!InputEnabled()) {
+		return;
+	}
+
 	// 右手で掴みを試みる
 	HandleGrabStarted(RightHand);
 }

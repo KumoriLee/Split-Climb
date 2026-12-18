@@ -102,6 +102,10 @@ public:
 protected:
 	virtual void FinishRestartPlayer(AController* NewPlayer, const FRotator& StartRotation) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	// 2026.12.16 Tanimura start------------------------------------------------
+	// 2P 以降のコントローラには別キャラをスポーンさせない
+	virtual UClass* GetDefaultPawnClassForController_Implementation(AController* InController) override;
+	// 2026.12.16 Tanimura end--------------------------------------------------
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Climb|Audio")
 	TObjectPtr<ULeeStageAudioConfig> StageAudioConfig;
