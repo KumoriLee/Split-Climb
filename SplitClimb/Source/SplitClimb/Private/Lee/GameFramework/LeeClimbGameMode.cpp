@@ -114,6 +114,12 @@ void ALeeClimbGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 /** @brief 計時、画面表示、台詞と楽曲を開始し、開始位置の領域を再評価する。 */
 void ALeeClimbGameMode::StartClimb(APlayerController& PlayerController)
 {
+	// 2026.12.18 李奕勋 start
+	/** @brief タイトルの UI 専用設定を解除し、共用ビューポートで両プレイヤーのゲーム入力を受け付ける。 */
+	PlayerController.bShowMouseCursor = false;
+	PlayerController.SetInputMode(FInputModeGameOnly());
+	// 2026.12.18 李奕勋 end
+
 	ClimbStartTime = GetWorld()->GetTimeSeconds();
 	MatchPhase = ELeeMatchPhase::Climbing;
 	BgmComponent->Configure(StageAudioConfig.Get());

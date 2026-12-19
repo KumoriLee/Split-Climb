@@ -187,4 +187,9 @@ private:
 
 	// 右腕操作を担当する 2P コントローラ
 	TWeakObjectPtr<APlayerController> SecondPlayerController;
+
+	// 2026.12.18 李奕勋 start
+	/** @brief 初回の 2P 入力設定をワールド開始時に一度だけ実行するための登録。 */
+	FDelegateHandle SecondPlayerBeginPlayHandle;
+	// 2026.12.18 李奕勋 end
 };
