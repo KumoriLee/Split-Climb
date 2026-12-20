@@ -11,12 +11,21 @@ public class SplitClimbFlowEditor : ModuleRules
 	public SplitClimbFlowEditor(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		// 2026.12.20 李奕勋 start
+		// PrivateDependencyModuleNames.AddRange(new[]
+		// {
+		// 	"Core", "CoreUObject", "Engine", "EngineSettings", "InputCore", "PhysicsCore",
+		// 	"Slate", "SlateCore", "ToolMenus", "EditorFramework", "UnrealEd", "LevelEditor",
+		// 	"PropertyEditor", "AssetRegistry", "ContentBrowser", "DataTableEditor", "SplitClimb"
+		// });
 		PrivateDependencyModuleNames.AddRange(new[]
 		{
 			"Core", "CoreUObject", "Engine", "EngineSettings", "InputCore", "PhysicsCore",
 			"Slate", "SlateCore", "ToolMenus", "EditorFramework", "UnrealEd", "LevelEditor",
-			"PropertyEditor", "AssetRegistry", "ContentBrowser", "DataTableEditor", "SplitClimb"
+			"PropertyEditor", "AssetRegistry", "ContentBrowser", "DataTableEditor",
+			"MeshDescription", "StaticMeshDescription", "SplitClimb"
 		});
+		// 2026.12.20 李奕勋 end
 	}
 }
 // 2026.12.18 李奕勋 end
