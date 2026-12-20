@@ -6,6 +6,15 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 
+// 2026.12.19 李奕勋 start
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+// 2026.12.19 李奕勋 end
+
 // 2026.12.11 李奕勋 start
 /** @brief 旧レイアウト。表示構成は Widget Blueprint に移行済み。 */
 /*
@@ -130,6 +139,69 @@ FText ULeeResultWidget::FormatTimeMMSS(float Seconds)
 	const int32 WholeSeconds = FMath::FloorToInt32(ValidSeconds);
 	return FText::AsCultureInvariant(FString::Printf(TEXT("%02d:%02d"), WholeSeconds / 60, WholeSeconds % 60));
 }
+
+// 2026.12.19 李奕勋 start
+/** @brief 背景の見出しと戻るボタンの間に操作を妨げない記録欄を配置する。 */
+void ULeeResultWidget::AddResultStats(UUserWidget& Screen, UButton& Back, int32 Seconds, int32 Count, bool bHardFalls)
+{
+	UCanvasPanel* Canvas = Cast<UCanvasPanel>(Screen.GetRootWidget());
+	UCanvasPanelSlot* ButtonSlot = Cast<UCanvasPanelSlot>(Back.Slot);
+	if (!Canvas || !ButtonSlot)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Result screen requires a canvas root and button slot."));
+		return;
+	}
+	ButtonSlot->SetAnchors(FAnchors(0.5f, 0.875f));
+	ButtonSlot->SetPosition(FVector2D::ZeroVector);
+	ButtonSlot->SetAlignment(FVector2D(0.5, 0.5));
+
+	UWidgetTree& Tree = *Screen.WidgetTree;
+	UBorder* Panel = Tree.ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ResultStats"));
+	Panel->SetVisibility(ESlateVisibility::HitTestInvisible);
+	Panel->SetBrushColor(FLinearColor(0.014f, 0.022f, 0.030f, 0.98f));
+	Panel->SetPadding(FMargin(7.f, 6.f));
+	UHorizontalBox* Row = Tree.ConstructWidget<UHorizontalBox>();
+	Panel->SetContent(Row);
+
+	auto AddStripe = [&Tree, Row](FLinearColor Color, float Width, float Gap)
+	{
+		UBorder* Stripe = Tree.ConstructWidget<UBorder>();
+		Stripe->SetBrushColor(Color);
+		Stripe->SetPadding(FMargin(Width * 0.5f, 0.f));
+		Row->AddChildToHorizontalBox(Stripe)->SetPadding(FMargin(Gap, 0.f, 0.f, 0.f));
+	};
+	auto AddText = [&Tree, Row](FName Name, const FText& Text, bool bValue, float Gap)
+	{
+		UTextBlock* Field = Tree.ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
+		FSlateFontInfo Font = Field->GetFont();
+		Font.Size = bValue ? 34.f : 23.f;
+		Font.TypefaceFontName = TEXT("Bold");
+		Field->SetFont(Font);
+		Field->SetColorAndOpacity(FSlateColor(bValue ? FLinearColor::White : FLinearColor(1.f, 0.77f, 0.5f)));
+		Field->SetText(Text);
+		UHorizontalBoxSlot* Slot = Row->AddChildToHorizontalBox(Field);
+		Slot->SetPadding(FMargin(Gap, 0.f, 0.f, 0.f));
+		Slot->SetVerticalAlignment(VAlign_Center);
+	};
+	AddStripe(FLinearColor(1.f, 0.22f, 0.025f), 9.f, 0.f);
+	AddText(TEXT("Txt_ResultTimeLabel"), NSLOCTEXT("LeeResult", "Time", "クリアタイム"), false, 32.f);
+	AddText(TEXT("Txt_ResultTime"), FormatTimeMMSS(Seconds), true, 20.f);
+	AddStripe(FLinearColor(0.2f, 0.26f, 0.29f), 2.f, 36.f);
+	// 2026.12.20 李奕勋 start
+	// AddText(TEXT("Txt_FallCountLabel"), bHardFalls ? NSLOCTEXT("LeeResult", "HardFalls", "大落下回数")
+	AddText(TEXT("Txt_FallCountLabel"), bHardFalls ? NSLOCTEXT("LeeResult", "Falls", "落下回数")
+	// 2026.12.20 李奕勋 end
+		: NSLOCTEXT("LeeResult", "Respawns", "復帰回数"), false, 36.f);
+	AddText(TEXT("Txt_FallCount"), FText::AsNumber(Count), true, 20.f);
+	AddStripe(FLinearColor(0.f, 0.43f, 0.41f), 9.f, 32.f);
+
+	UCanvasPanelSlot* Position = Canvas->AddChildToCanvas(Panel);
+	Position->SetAnchors(FAnchors(0.5f, 0.753f));
+	Position->SetAlignment(FVector2D(0.5, 0.5));
+	Position->SetAutoSize(true);
+	Position->SetZOrder(1);
+}
+// 2026.12.19 李奕勋 end
 
 /** @brief タイトル用レベルの参照が設定されている場合に移動する。 */
 void ULeeResultWidget::ReturnToTitle()

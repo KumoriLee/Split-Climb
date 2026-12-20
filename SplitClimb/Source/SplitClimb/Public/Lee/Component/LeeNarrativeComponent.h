@@ -37,6 +37,11 @@ public:
 	 */
 	void Trigger(const FLeeNarrativeEventContext& Context);
 
+	// 2026.12.19 李奕勋 start
+	/** @return 字幕・音声または再生待ちの台詞が残っていれば true。 */
+	bool HasPendingPlayback() const { return bPlayingRow || !PendingRows.IsEmpty(); }
+	// 2026.12.19 李奕勋 end
+
 	/** @brief 字幕の切替時に話者名と本文を配信する。 */
 	FLeeOnSubtitleUpdated OnSubtitleUpdated;
 	/** @brief 最後の字幕を閉じる時に通知する。 */
