@@ -5,6 +5,9 @@
 #include "Blueprint/UserWidget.h"
 #include "KuTitleWidget.generated.h"
 
+// 2026.12.19 李奕勋 start
+class ALeeClimbGameMode;
+// 2026.12.19 李奕勋 end
 class UButton;
 class UImage;
 class UTexture2D;
@@ -21,7 +24,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Title|UI")
 	void StartGame();
 
-	/** @brief 1人モードボタン押下時のプレースホルダ処理（現状は実処理なし）。 */
+	// 2026.12.19 李奕勋 start
+	// /** @brief 1人モードボタン押下時のプレースホルダ処理（現状は実処理なし）。 */
+	/** @brief 一人で両手を操作するモードで登攀を開始する。 */
+	// 2026.12.19 李奕勋 end
 	UFUNCTION(BlueprintCallable, Category = "Title|UI")
 	void StartSinglePlayer();
 
@@ -58,6 +64,16 @@ protected:
 	/** @brief 開始ボタン押下時に開くゲームレベル。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Title|Flow")
 	TSoftObjectPtr<UWorld> StartLevelAsset = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/Maps/LV_ReleaseMechanicsTest.LV_ReleaseMechanicsTest")));
+
+	// 2026.12.19 李奕勋 start
+	/** @brief 一人で両手を操作する登攀モード。 */
+	UPROPERTY(EditDefaultsOnly, Category = "Title|Flow")
+	TSubclassOf<ALeeClimbGameMode> SinglePlayerGameMode;
+
+	/** @brief 二人で左右の手を分担する登攀モード。 */
+	UPROPERTY(EditDefaultsOnly, Category = "Title|Flow")
+	TSubclassOf<ALeeClimbGameMode> TwoPlayerGameMode;
+	// 2026.12.19 李奕勋 end
 
 	/** @brief 山アイコンを除いた文字のみのタイトルロゴテクスチャ。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Title|Visual")
@@ -131,7 +147,10 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> Btn_StartGame;
 
-	/** @brief 1P MODE（プレースホルダ）ボタン。 */
+	// 2026.12.19 李奕勋 start
+	// /** @brief 1P MODE（プレースホルダ）ボタン。 */
+	/** @brief 一人用の開始ボタン。 */
+	// 2026.12.19 李奕勋 end
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> Btn_SinglePlayer;
 
@@ -140,6 +159,14 @@ protected:
 	TObjectPtr<UButton> Btn_QuitGame;
 
 private:
+	// 2026.12.19 李奕勋 start
+	/**
+	 * @brief 選択したゲームモードで共通ステージを開く。
+	 * @param SelectedMode 起動する登攀モード。
+	 */
+	void OpenClimbLevel(TSubclassOf<ALeeClimbGameMode> SelectedMode);
+	// 2026.12.19 李奕勋 end
+
 	/** @brief 3状態テクスチャと選択状態からボタンスタイルを構築して適用する。 */
 	void ApplyThreeStateButtonStyle(UButton* Button, UTexture2D* NormalTex, UTexture2D* HoveredTex, UTexture2D* PressedTex, bool bSelected) const;
 

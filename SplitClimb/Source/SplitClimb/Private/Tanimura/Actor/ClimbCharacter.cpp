@@ -8,6 +8,10 @@
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "Engine/LocalPlayer.h"
+// 2026.12.18 李奕勋 start
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+// 2026.12.18 李奕勋 end
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -90,6 +94,13 @@ void AClimbCharacter::BeginPlay()
 
 void AClimbCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	// 2026.12.18 李奕勋 start
+	/** @brief 開始前に破棄された場合も、予約した入力設定を解除する。 */
+	if (UWorld* World = GetWorld(); World && SecondPlayerBeginPlayHandle.IsValid()) {
+		World->OnWorldBeginPlay.Remove(SecondPlayerBeginPlayHandle);
+	}
+	SecondPlayerBeginPlayHandle.Reset();
+	// 2026.12.18 李奕勋 end
 	ClearSecondPlayerBindings();
 	Super::EndPlay(EndPlayReason);
 }
@@ -126,6 +137,13 @@ void AClimbCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	}
 
 	if (bUseSplitControl) {
+		// 2026.12.18 李奕勋 start
+		/** @brief 追加のポーンが生成されても、共用キャラクターの入力は 1P だけが設定する。 */
+		UGameInstance* GameInstance = GetGameInstance();
+		if (!GameInstance || !GetController() || GetController() != GameInstance->GetFirstLocalPlayerController()) {
+			return;
+		}
+		// 2026.12.18 李奕勋 end
 		// 1P には左腕用のマッピングコンテキストと左腕入力だけを割り当てる
 		ApplyMappingContext(Cast<APlayerController>(GetController()), LeftPlayerMappingContext);
 
@@ -138,7 +156,17 @@ void AClimbCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		EnhancedInput->BindAction(LeftGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnLeftGrabCompleted);
 
 		// 2P には右腕入力を割り当てる
-		SetupSecondPlayerInput();
+		// 2026.12.18 李奕勋 start
+		// SetupSecondPlayerInput();
+		/** @brief マップ読込中のローカルプレイヤー列挙が終わるまで 2P の生成を待つ。 */
+		if (UWorld* World = GetWorld(); World && !World->HasBegunPlay()) {
+			if (!SecondPlayerBeginPlayHandle.IsValid()) {
+				SecondPlayerBeginPlayHandle = World->OnWorldBeginPlay.AddUObject(this, &AClimbCharacter::SetupSecondPlayerInput);
+			}
+		} else {
+			SetupSecondPlayerInput();
+		}
+		// 2026.12.18 李奕勋 end
 	} else {
 		// デバッグ用の一人操作マッピングを有効にする
 		AddKeyboardMappingContext();
@@ -250,10 +278,29 @@ void AClimbCharacter::SetupSecondPlayerInput()
 	}
 
 	// 既存の 2P コントローラを探し、無ければローカルプレイヤーを作成する
-	APlayerController* SecondPC = UGameplayStatics::GetPlayerController(World, 1);
-	if (!SecondPC) {
-		SecondPC = UGameplayStatics::CreatePlayer(World, 1, true);
+	// 2026.12.18 李奕勋 start
+	// APlayerController* SecondPC = UGameplayStatics::GetPlayerController(World, 1);
+	// if (!SecondPC) {
+	//     SecondPC = UGameplayStatics::CreatePlayer(World, 1, true);
+	// }
+	if (SecondPlayerBeginPlayHandle.IsValid()) {
+		World->OnWorldBeginPlay.Remove(SecondPlayerBeginPlayHandle);
+		SecondPlayerBeginPlayHandle.Reset();
 	}
+
+	/** @brief 待機中に操作対象が変わった場合、旧キャラクターには入力を割り当てない。 */
+	UGameInstance* GameInstance = World->GetGameInstance();
+	APlayerController* FirstPC = GameInstance ? GameInstance->GetFirstLocalPlayerController() : nullptr;
+	if (!bUseSplitControl || !IsValid(FirstPC) || FirstPC->GetPawn() != this) {
+		return;
+	}
+
+	/** @brief 再入場時は既存の 2P を再利用し、現在のワールドのコントローラに結び付ける。 */
+	ULocalPlayer* SecondPlayer = GameInstance->GetLocalPlayerByIndex(1);
+	APlayerController* SecondPC = SecondPlayer
+		? SecondPlayer->GetPlayerController(World)
+		: UGameplayStatics::CreatePlayer(World, 1, true);
+	// 2026.12.18 李奕勋 end
 	if (!SecondPC) {
 		UE_LOG(LogTemp, Warning, TEXT("Failed to get or create 2P PlayerController"));
 		return;
@@ -281,6 +328,10 @@ void AClimbCharacter::SetupSecondPlayerInput()
 	SecondInput->BindAction(RightGrabAction, ETriggerEvent::Started, this, &AClimbCharacter::OnRightGrabStarted);
 	SecondInput->BindAction(RightGrabAction, ETriggerEvent::Completed, this, &AClimbCharacter::OnRightGrabCompleted);
 	SecondInput->BindAction(RightGrabAction, ETriggerEvent::Canceled, this, &AClimbCharacter::OnRightGrabCompleted);
+	// 2026.12.18 李奕勋 start
+	/** @brief マップ遷移とリスポーン後の右手入力の割り当て先を記録する。 */
+	UE_LOG(LogTemp, Log, TEXT("2P right hand bound: controller=%s pawn=%s"), *GetNameSafe(SecondPC), *GetNameSafe(this));
+	// 2026.12.18 李奕勋 end
 }
 
 void AClimbCharacter::ClearSecondPlayerBindings()

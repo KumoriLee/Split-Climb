@@ -19,6 +19,11 @@
 #include "Lee/Component/LeeNarrativeComponent.h"
 #include "Lee/UI/LeeMainHUDWidget.h"
 #include "Lee/UI/LeeResultWidget.h"
+// 2026.12.19 李奕勋 start
+#include "Kismet/GameplayStatics.h"
+#include "Lee/GameFramework/LeeResultGameMode.h"
+#include "Misc/PackageName.h"
+// 2026.12.19 李奕勋 end
 #include "Tanimura/Actor/ClimbCharacter.h"
 #include "TimerManager.h"
 
@@ -99,6 +104,9 @@ void ALeeClimbGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(RespawnTimer);
 	GetWorldTimerManager().ClearTimer(HUDTimer);
+	// 2026.12.19 李奕勋 start
+	GetWorldTimerManager().ClearTimer(ResultTimer);
+	// 2026.12.19 李奕勋 end
 	ObserveCharacter(nullptr);
 	if (MainHUD)
 	{
@@ -114,6 +122,12 @@ void ALeeClimbGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 /** @brief 計時、画面表示、台詞と楽曲を開始し、開始位置の領域を再評価する。 */
 void ALeeClimbGameMode::StartClimb(APlayerController& PlayerController)
 {
+	// 2026.12.18 李奕勋 start
+	/** @brief タイトルの UI 専用設定を解除し、共用ビューポートで両プレイヤーのゲーム入力を受け付ける。 */
+	PlayerController.bShowMouseCursor = false;
+	PlayerController.SetInputMode(FInputModeGameOnly());
+	// 2026.12.18 李奕勋 end
+
 	ClimbStartTime = GetWorld()->GetTimeSeconds();
 	MatchPhase = ELeeMatchPhase::Climbing;
 	BgmComponent->Configure(StageAudioConfig.Get());
@@ -441,6 +455,17 @@ void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
 	Character->DisableInput(PlayerController);
 	Character->SetActorTickEnabled(false);
 	Character->GetCharacterMovement()->DisableMovement();
+	// 2026.12.19 李奕勋 start
+	if (!ResultLevelAsset.IsNull())
+	{
+		if (FPackageName::DoesPackageExist(ResultLevelAsset.ToSoftObjectPath().GetLongPackageName()))
+		{
+			GetWorldTimerManager().SetTimer(ResultTimer, this, &ThisClass::OpenResultWhenReady, 0.1f, true);
+			return;
+		}
+		UE_LOG(LogLeeClimbGameMode, Warning, TEXT("Missing result map %s. Using the local result widget."), *ResultLevelAsset.ToString());
+	}
+	// 2026.12.19 李奕勋 end
 	if (ResultWidgetClass)
 	{
 		ResultWidget = CreateWidget<ULeeResultWidget>(PlayerController, ResultWidgetClass);
@@ -458,6 +483,27 @@ void ALeeClimbGameMode::NotifyGoalReached(ACharacter* Character)
 		}
 	}
 }
+
+// 2026.12.19 李奕勋 start
+/** @brief 音声が停止しない場合でもリザルトへ進めるよう待ち時間に上限を設ける。 */
+void ALeeClimbGameMode::OpenResultWhenReady()
+{
+	constexpr double MaxWaitSeconds = 10.0;
+	if (NarrativeComponent->HasPendingPlayback() && GetWorld()->GetTimeSeconds() - ClimbStartTime - ClearedTime < MaxWaitSeconds)
+	{
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(ResultTimer);
+	/** @brief 共用キャラクターに参加した右手専用プレイヤーだけを外す。 */
+	if (APlayerController* Second = UGameplayStatics::GetPlayerController(this, 1);
+		Second && Second->IsLocalController() && !Second->GetPawn())
+	{
+		UGameplayStatics::RemovePlayer(Second, false);
+	}
+	const FString Options = ALeeResultGameMode::MakeOptions(ClearedTime, bPhysicalTowerFalls ? HardFallCount : TotalFallCount, bPhysicalTowerFalls);
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, ResultLevelAsset, true, Options);
+}
+// 2026.12.19 李奕勋 end
 
 /** @brief 有効な操作対象からの空でない演出タグを受け付ける。 */
 void ALeeClimbGameMode::NotifyNarrativeTrigger(ACharacter* Character, FName Tag)

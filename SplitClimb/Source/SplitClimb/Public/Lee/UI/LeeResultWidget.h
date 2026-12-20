@@ -32,6 +32,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Climb|Result")
 	static FText FormatTimeMMSS(float Seconds);
 
+	// 2026.12.19 李奕勋 start
+	/**
+	 * @brief 既存のリザルト画面に記録欄だけを加える。
+	 * @param Screen レベルが生成した画面。
+	 * @param Back 記録欄の下に配置する既存の戻るボタン。
+	 * @param Seconds 確定した秒数。
+	 * @param Count 表示する回数。
+	 * @param bHardFalls 大落下の回数を表示する場合は true。
+	 */
+	static void AddResultStats(UUserWidget& Screen, UButton& Back, int32 Seconds, int32 Count, bool bHardFalls);
+	// 2026.12.19 李奕勋 end
+
 	/** @brief 設定されたタイトル画面を開く。 */
 	UFUNCTION(BlueprintCallable, Category = "Climb|Result")
 	void ReturnToTitle();
@@ -47,7 +59,10 @@ protected:
 
 	/** @brief タイトルに戻る際に開くレベルのソフト参照。 */
 	UPROPERTY(EditDefaultsOnly, Category = "Climb|Result")
-	TSoftObjectPtr<UWorld> TitleLevelAsset = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/Maps/LV_Title.LV_Title")));
+	// 2026.12.19 李奕勋 start
+	// TSoftObjectPtr<UWorld> TitleLevelAsset = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/Maps/LV_Title.LV_Title")));
+	TSoftObjectPtr<UWorld> TitleLevelAsset = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/Maps/LV_Title_3D.LV_Title_3D")));
+	// 2026.12.19 李奕勋 end
 
 	// 2026.12.11 李奕勋 start
 	// UPROPERTY(meta = (BindWidgetOptional))

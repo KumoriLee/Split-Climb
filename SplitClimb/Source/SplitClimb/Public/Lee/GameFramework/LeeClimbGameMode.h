@@ -155,6 +155,12 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Climb|UI")
 	TSubclassOf<ULeeResultWidget> ResultWidgetClass;
 
+	// 2026.12.19 李奕勋 start
+	/** @brief クリア後の移動先。未指定の場合は従来の画面を現在のレベルで表示する。 */
+	UPROPERTY(EditDefaultsOnly, Category = "Climb|UI")
+	TSoftObjectPtr<UWorld> ResultLevelAsset{FSoftObjectPath(TEXT("/Game/Maps/LV_Result.LV_Result"))};
+	// 2026.12.19 李奕勋 end
+
 private:
 	/** @brief 重なり通知から次フレームへ持ち越す復帰要求。 */
 	struct FPendingRespawn
@@ -241,6 +247,12 @@ private:
 	FTimerHandle RespawnTimer;
 	/** @brief 経過時間の表示更新を駆動するタイマー。 */
 	FTimerHandle HUDTimer;
+	// 2026.12.19 李奕勋 start
+	/** @brief クリア台詞の終了を待つ間だけ使用するタイマー。 */
+	FTimerHandle ResultTimer;
+	/** @brief クリア台詞が終わるか制限時間を過ぎたら確定値を渡して移動する。 */
+	void OpenResultWhenReady();
+	// 2026.12.19 李奕勋 end
 	/** @brief 落下開始時のワールド Z 座標（cm）。落下していない時は未設定。 */
 	TOptional<double> ActiveFallStartZ;
 	// 2026.12.14 李奕勋 start
