@@ -26,6 +26,9 @@ void ALeeFerrisWheelHold::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 	Grips.Reset();
+// 2026.12.20 李奕勋 start
+	Bars.Reset();
+// 2026.12.20 李奕勋 end
 	Angle = InitialAngleDeg;
 	for (int32 Index = 0; Index < FMath::Clamp(HoldCount,1,24); ++Index)
 	{
@@ -45,14 +48,75 @@ void ALeeFerrisWheelHold::OnConstruction(const FTransform& Transform)
 		Bar->SetStaticMesh(HandleMesh);
 		Bar->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Bar->RegisterComponent();
+// 2026.12.20 李奕勋 start
+		Bars.Add(Bar);
+// 2026.12.20 李奕勋 end
 	}
 	ApplyPose();
 }
+
+// 2026.12.20 李奕勋 start
+/** @brief クック済みマップで欠落した表示用ハンドルを各グリップへ補完する。 */
+void ALeeFerrisWheelHold::EnsureHandleBars()
+{
+	Bars.SetNum(Grips.Num());
+	for (int32 Index = 0; Index < Grips.Num(); ++Index)
+	{
+		UBoxComponent* Grip = Grips[Index];
+		if (!IsValid(Grip))
+		{
+			Bars[Index] = nullptr;
+			continue;
+		}
+		UStaticMeshComponent* Bar = Bars[Index];
+		if (!IsValid(Bar))
+		{
+			for (USceneComponent* Child : Grip->GetAttachChildren())
+			{
+				if (UStaticMeshComponent* Existing = Cast<UStaticMeshComponent>(Child))
+				{
+					Bar = Existing;
+					break;
+				}
+			}
+		}
+		if (!IsValid(Bar))
+		{
+			Bar = NewObject<UStaticMeshComponent>(this);
+			Bar->SetMobility(EComponentMobility::Movable);
+			Bar->SetupAttachment(Grip);
+			Bar->SetRelativeTransform(FTransform::Identity);
+			Bar->SetStaticMesh(HandleMesh);
+			Bar->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Bar->RegisterComponent();
+		}
+		else
+		{
+			if (Bar->GetAttachParent() != Grip)
+			{
+				Bar->AttachToComponent(Grip, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+			}
+			if (HandleMesh && Bar->GetStaticMesh() != HandleMesh)
+			{
+				Bar->SetStaticMesh(HandleMesh);
+			}
+			if (!Bar->IsRegistered())
+			{
+				Bar->RegisterComponent();
+			}
+		}
+		Bars[Index] = Bar;
+	}
+}
+// 2026.12.20 李奕勋 end
 
 /** @brief 開始角度に合わせて回転部と各グリップを同期する。 */
 void ALeeFerrisWheelHold::BeginPlay()
 {
 	Super::BeginPlay();
+// 2026.12.20 李奕勋 start
+	EnsureHandleBars();
+// 2026.12.20 李奕勋 end
 	Angle = InitialAngleDeg;
 	ApplyPose();
 }

@@ -37,7 +37,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Climb|HUD")
 	void ClearSubtitle();
 
+	// 2026.12.20 李奕勋 start
+	/** @return タイトルへ戻る長押しの進捗。未入力ならゼロ。 */
+	float GetReturnProgress() const { return ReturnProgress; }
+	// 2026.12.20 李奕勋 end
+
 protected:
+	// 2026.12.20 李奕勋 start
+	/** @brief 各ローカルプレイヤーの長押しを個別に確認する。 */
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
+
+	/** @brief 既存の HUD の上に長押し中だけ確認バーを描画する。 */
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullRect,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
+	// 2026.12.20 李奕勋 end
 	// 2026.12.11 李奕勋 start
 	// virtual TSharedRef<SWidget> RebuildWidget() override;
 	// 2026.12.11 李奕勋 end
@@ -66,6 +79,10 @@ protected:
 	// 2026.12.11 李奕勋 end
 
 private:
+	// 2026.12.20 李奕勋 start
+	/** @brief 1 に到達したフレームでのみ遷移する。 */
+	float ReturnProgress = 0.f;
+	// 2026.12.20 李奕勋 end
 	/** @brief 既定レイアウトに挿入する字幕ウィジェットのクラス。 */
 	// 2026.12.11 李奕勋 start
 	// UPROPERTY(EditDefaultsOnly, Category = "Climb|HUD")

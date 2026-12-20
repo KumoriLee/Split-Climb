@@ -74,10 +74,19 @@ public:
 	/** @brief 円周上の掴み判定を位相順に保持する配列。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Wheel")
 	TArray<TObjectPtr<UBoxComponent>> Grips;
+// 2026.12.20 李奕勋 start
+	/** @brief 各グリップに紐づく表示用ハンドルのメッシュ配列。 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Wheel")
+	TArray<TObjectPtr<UStaticMeshComponent>> Bars;
+// 2026.12.20 李奕勋 end
 
 private:
 	/** @brief 開始角度に合わせて回転部と各グリップを同期する。 */
 	virtual void BeginPlay() override;
+// 2026.12.20 李奕勋 start
+	/** @brief クック済みマップで欠落した表示用ハンドルを各グリップへ補完する。 */
+	void EnsureHandleBars();
+// 2026.12.20 李奕勋 end
 	/** @brief 中心からの半径と各位相を使ってグリップの姿勢を更新する。 */
 	void ApplyPose();
 	/**
