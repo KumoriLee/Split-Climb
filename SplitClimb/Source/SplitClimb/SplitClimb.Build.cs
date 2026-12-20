@@ -21,6 +21,9 @@ public class SplitClimb : ModuleRules
 		// 2026.12.10 李奕勋 start
 		PublicDependencyModuleNames.Add("UMG");
 		PrivateDependencyModuleNames.Add("SlateCore");
+		// 2026.12.20 李奕勋 start
+		PrivateDependencyModuleNames.AddRange(new string[] { "MediaAssets", "Slate" });
+		// 2026.12.20 李奕勋 end
 		// 2026.12.10 李奕勋 end
 
 		// Uncomment if you are using Slate UI
