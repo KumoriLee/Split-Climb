@@ -23,6 +23,11 @@
 #include "Lee/Actor/LeeClimbFallZone.h"
 // 2026.12.19 李奕勋 start
 #include "Lee/Actor/LeeClimbGoalZone.h"
+// 2026.12.20 李奕勋 start
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Lee/Actor/LeeFerrisWheelHold.h"
+// 2026.12.20 李奕勋 end
 #include "Lee/GameFramework/LeeResultGameMode.h"
 #include "Misc/CommandLine.h"
 #include "UnrealClient.h"
@@ -268,6 +273,32 @@ namespace LeeClimbModeTest
 				if (!bRespawned)
 				{
 					CheckOpening(Test, *Mode, HUD);
+// 2026.12.20 李奕勋 start
+					if (World->GetMapName() == TEXT("LV_ReleaseMechanicsTest"))
+					{
+						int32 WheelCount = 0;
+						for (TActorIterator<ALeeFerrisWheelHold> It(World); It; ++It)
+						{
+							++WheelCount;
+							const ALeeFerrisWheelHold* Wheel = *It;
+							const int32 ExpectedHolds = FMath::Clamp(Wheel->HoldCount, 1, 24);
+							Test.TestEqual(TEXT("Ferris wheel grip count"), Wheel->Grips.Num(), ExpectedHolds);
+							Test.TestEqual(TEXT("Ferris wheel bar count"), Wheel->Bars.Num(), Wheel->Grips.Num());
+							Test.TestNotNull(TEXT("Ferris wheel handle mesh"), Wheel->HandleMesh.Get());
+							for (int32 Index = 0; Index < Wheel->Grips.Num() && Index < Wheel->Bars.Num(); ++Index)
+							{
+								const UBoxComponent* Grip = Wheel->Grips[Index];
+								const UStaticMeshComponent* Bar = Wheel->Bars[Index];
+								const bool bBarReady = IsValid(Grip) && IsValid(Bar) && Bar->IsRegistered()
+									&& Bar->IsVisible() && Bar->GetAttachParent() == Grip
+									&& Bar->GetStaticMesh() == Wheel->HandleMesh
+									&& Bar->GetComponentLocation().Equals(Grip->GetComponentLocation(), 1.f);
+								Test.TestTrue(TEXT("Ferris wheel handle visible at grip"), bBarReady);
+							}
+						}
+						Test.TestTrue(TEXT("Ferris wheels exist"), WheelCount > 0);
+					}
+// 2026.12.20 李奕勋 end
 				}
 				Test.TestTrue(TEXT("Climb timer"), Mode->GetElapsedClimbSeconds() > 0.f);
 				Test.TestEqual(TEXT("Respawn count"), Mode->TotalFallCount, bRespawned ? 1 : 0);
@@ -392,5 +423,115 @@ bool FLeeClimbModeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// 2026.12.20 李奕勋 start
+namespace LeeClimbModeTest
+{
+	/** @brief 短押しの取消、二人目からの帰還、再選択後の一人用の帰還を確認する。 */
+	class FReturnHold final : public IAutomationLatentCommand
+	{
+	public:
+		explicit FReturnHold(FAutomationTestBase& InTest) : Test(InTest) {}
+
+		bool Update() override
+		{
+			if (FPlatformTime::Seconds() > Deadline)
+			{
+				Test.AddError(FString::Printf(TEXT("Return hold timed out at step %d"), int32(Step)));
+				return true;
+			}
+			UWorld* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+			if (!World || !World->HasBegunPlay() || World->GetTimeSeconds() < 0.25f)
+			{
+				return false;
+			}
+			const int32 Players = World->GetGameInstance()->GetNumLocalPlayers();
+			if (World->GetMapName() == TEXT("LV_Title_3D"))
+			{
+				if (Step != EStep::Start && Step != EStep::Return)
+				{
+					return !Test.TestTrue(TEXT("No early return"), Step == EStep::Press);
+				}
+				if (!Test.TestEqual(TEXT("One player at title"), Players, 1) || Round == 2)
+				{
+					return true;
+				}
+				Step = EStep::Press;
+				return !Test.TestTrue(TEXT("Select mode"), Click(FindScreen<UKuTitleWidget>(World),
+					Round == 0 ? TEXT("Btn_StartGame") : TEXT("Btn_SinglePlayer")));
+			}
+			if (Step == EStep::Return)
+			{
+				return false;
+			}
+			auto* HUD = FindScreen<ULeeMainHUDWidget>(World);
+			if (!Test.TestNotNull(TEXT("Climb HUD"), HUD)
+				|| !Test.TestEqual(TEXT("Players in climb"), Players, Round == 0 ? 2 : 1))
+			{
+				return true;
+			}
+			auto SendKey = [World](int32 Index, FKey Key, bool bDown)
+			{
+				UGameplayStatics::GetPlayerController(World, Index)->InputKey(FInputKeyEventArgs(nullptr,
+					FInputDeviceId::CreateFromInternalId(Index), Key, bDown ? IE_Pressed : IE_Released,
+					bDown ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
+			};
+			switch (Step)
+			{
+			case EStep::Press:
+				SendKey(0, EKeys::Escape, true);
+				Step = Round == 0 ? EStep::Cancel : EStep::Hold;
+				break;
+			case EStep::Cancel:
+				if (HUD->GetReturnProgress() >= 0.25f)
+				{
+					SendKey(0, EKeys::Escape, false);
+					Step = EStep::Released;
+				}
+				break;
+			case EStep::Released:
+				if (HUD->GetReturnProgress() == 0.f)
+				{
+					SendKey(1, EKeys::Gamepad_Special_Right, true);
+					Step = EStep::Hold;
+				}
+				break;
+			case EStep::Hold:
+				if (HUD->GetReturnProgress() >= 0.5f && !bCaptured && FParse::Param(FCommandLine::Get(), TEXT("LeeReturnShot")))
+				{
+					FScreenshotRequest::RequestScreenshot(TEXT("LeeReturnHold"), true, true);
+					bCaptured = true;
+				}
+				if (HUD->GetReturnProgress() >= 0.95f)
+				{
+					++Round;
+					Step = EStep::Return;
+				}
+				break;
+			default:
+				break;
+			}
+			return false;
+		}
+
+	private:
+		enum class EStep { Start, Press, Cancel, Released, Hold, Return };
+		FAutomationTestBase& Test;
+		const double Deadline = FPlatformTime::Seconds() + 60.0;
+		EStep Step = EStep::Start;
+		int32 Round = 0;
+		bool bCaptured = false;
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLeeReturnHoldTest, "SplitClimb.Title.ReturnHold",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+/** @brief パッケージ版の既定タイトルから登攀途中の帰還を検証する。 */
+bool FLeeReturnHoldTest::RunTest(const FString& Parameters)
+{
+	ADD_LATENT_AUTOMATION_COMMAND(LeeClimbModeTest::FReturnHold(*this));
+	return true;
+}
+// 2026.12.20 李奕勋 end
 #endif
 // 2026.12.19 李奕勋 end
