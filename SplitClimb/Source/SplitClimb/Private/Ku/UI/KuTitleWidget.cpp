@@ -1,6 +1,13 @@
 // 2026.12.18 Ku start
 #include "Ku/UI/KuTitleWidget.h"
 
+// 2026.12.19 李奕勋 start
+#include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
+#include "GameFramework/PlayerController.h"
+#include "Lee/GameFramework/LeeClimbGameMode.h"
+// 2026.12.19 李奕勋 end
+
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
@@ -17,6 +24,31 @@
 
 namespace
 {
+	// 2026.12.19 李奕勋 start
+	/**
+	 * @brief 登攀中に右手を担当したポーンなしの追加プレイヤーを外す。
+	 * @param Instance タイトルを表示中のゲームインスタンス。
+	 * @return 主プレイヤーだけが残っていれば true。
+	 */
+	bool PrepareSoloPlayer(UGameInstance* Instance)
+	{
+		if (!Instance)
+		{
+			return false;
+		}
+		if (Instance->GetNumLocalPlayers() == 2)
+		{
+			ULocalPlayer* Second = Instance->GetLocalPlayerByIndex(1);
+			APlayerController* Controller = Second->GetPlayerController(Instance->GetWorld());
+			if (!Controller || !Controller->GetPawn())
+			{
+				Instance->RemoveLocalPlayer(Second);
+			}
+		}
+		return Instance->GetNumLocalPlayers() == 1;
+	}
+	// 2026.12.19 李奕勋 end
+
 	/** @brief 指定パスの UI テクスチャを未設定時のみ読み込む。 */
 	UTexture2D* LoadTitleTextureIfNull(TObjectPtr<UTexture2D>& Slot, const TCHAR* AssetPath)
 	{
@@ -116,6 +148,10 @@ TSharedRef<SWidget> UKuTitleWidget::RebuildWidget()
 void UKuTitleWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	// 2026.12.19 李奕勋 start
+	/** @brief マップ読込時のプレイヤー列挙が完了した後、タイトルで人数を戻す。 */
+	PrepareSoloPlayer(GetGameInstance());
+	// 2026.12.19 李奕勋 end
 	EnsureDefaultTextures();
 
 	if (Img_Logo && LogoTexture)
@@ -348,16 +384,43 @@ void UKuTitleWidget::ApplyThreeStateButtonStyle(UButton* Button, UTexture2D* Nor
 /** @brief 2人モード（開始）対象レベルを開く。 */
 void UKuTitleWidget::StartGame()
 {
-	if (!StartLevelAsset.IsNull())
+	// 2026.12.19 李奕勋 start
+	/** @brief クラス設定のない従来のタイトルでは、マップ既定の二人用モードを使用する。 */
+	// if (!StartLevelAsset.IsNull())
+	if (!TwoPlayerGameMode && !StartLevelAsset.IsNull())
 	{
 		UGameplayStatics::OpenLevelBySoftObjectPtr(this, StartLevelAsset);
+		return;
 	}
+	OpenClimbLevel(TwoPlayerGameMode);
+	// 2026.12.19 李奕勋 end
 }
 
-/** @brief 1人モードボタンのプレースホルダ。現状は遷移や終了を行わない。 */
+// 2026.12.19 李奕勋 start
+// /** @brief 1人モードボタンのプレースホルダ。現状は遷移や終了を行わない。 */
+/** @brief 二人用の入力が残っていないことを確認して一人用を開始する。 */
 void UKuTitleWidget::StartSinglePlayer()
 {
+	if (!PrepareSoloPlayer(GetGameInstance()))
+	{
+		UE_LOG(LogTemp, Error, TEXT("Cannot start solo climb with an unexpected local player count."));
+		return;
+	}
+	OpenClimbLevel(SinglePlayerGameMode);
 }
+
+/** @brief 前回の遷移オプションを引き継がず、選択されたクラスを指定する。 */
+void UKuTitleWidget::OpenClimbLevel(TSubclassOf<ALeeClimbGameMode> SelectedMode)
+{
+	if (StartLevelAsset.IsNull() || !SelectedMode)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Missing climb map or GameMode on %s."), *GetNameSafe(GetClass()));
+		return;
+	}
+	const FString Options = FString::Printf(TEXT("game=%s"), *SelectedMode->GetPathName());
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, StartLevelAsset, true, Options);
+}
+// 2026.12.19 李奕勋 end
 
 /** @brief ゲームを終了する。 */
 void UKuTitleWidget::QuitGame()
