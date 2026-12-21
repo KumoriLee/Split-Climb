@@ -137,6 +137,10 @@ private:
 	void UpdateHandMovement(float DeltaTime);
 
 	FVector GetShoulderWorldLocation(bool bLeft) const;
+	// 2026.12.21 李奕勋 start
+	/** @brief アニメーションや FootIK の補正を含まない参照ポーズ基準の肩位置をワールド空間で取得する。 */
+	FVector GetConstraintShoulderWorldLocation(bool bLeft) const;
+	// 2026.12.21 李奕勋 end
 
 	void AddKeyboardMappingContext();
 	void ApplyMappingContext(APlayerController* PlayerController, UInputMappingContext* MappingContext);

@@ -11,6 +11,9 @@
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Lee/GameFramework/LeeClimbGameMode.h"
+// 2026.12.21 李奕勋 start
+#include "Lee/GameFramework/LeeEscapeSubsystem.h"
+// 2026.12.21 李奕勋 end
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 
@@ -50,7 +53,12 @@ int32 ULeeMainHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Ge
 	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const
 {
 	int32 Top = Super::NativePaint(Args, Geometry, CullRect, Elements, Layer, Style, bEnabled);
-	if (ReturnProgress <= 0.f)
+	// 2026.12.21 李奕勋 start
+	/** @brief Esc を離すと終了する時間帯は、解除で取り消せるという案内を出さない。 */
+	// if (ReturnProgress <= 0.f)
+	const auto* Escape = UWorld::GetSubsystem<ULeeEscapeSubsystem>(GetWorld());
+	if (ReturnProgress <= 0.f || (Escape && Escape->IsTapPending()))
+	// 2026.12.21 李奕勋 end
 	{
 		return Top;
 	}

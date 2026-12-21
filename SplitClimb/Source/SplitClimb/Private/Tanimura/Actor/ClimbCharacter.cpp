@@ -2,6 +2,9 @@
 #include "Tanimura/Component/HandComponent.h"
 #include "Tanimura/Data/ClimbSettings.h"
 #include "Components/SkeletalMeshComponent.h"
+// 2026.12.21 李奕勋 start
+#include "Engine/SkeletalMesh.h"
+// 2026.12.21 李奕勋 end
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -238,6 +241,29 @@ FVector AClimbCharacter::GetShoulderWorldLocation(bool bLeft) const
 
 	return GetMesh()->GetSocketLocation(BoneName);
 }
+
+// 2026.12.21 李奕勋 start
+FVector AClimbCharacter::GetConstraintShoulderWorldLocation(bool bLeft) const
+{
+	const UHandComponent* Hand = bLeft ? LeftHand.Get() : RightHand.Get();
+	const FName BoneName = bLeft ? LeftShoulderBoneName : RightShoulderBoneName;
+	const USkeletalMeshComponent* MeshComp = GetMesh();
+	const USkeletalMesh* SkeletalMesh = MeshComp ? MeshComp->GetSkeletalMeshAsset() : nullptr;
+
+	if (!Hand || !MeshComp || !SkeletalMesh) {
+		return Hand ? Hand->GetComponentLocation() : GetActorLocation();
+	}
+
+	const FReferenceSkeleton& RefSkeleton = SkeletalMesh->GetRefSkeleton();
+	const int32 BoneIndex = RefSkeleton.FindBoneIndex(BoneName);
+	if (BoneIndex == INDEX_NONE) {
+		return GetShoulderWorldLocation(bLeft);
+	}
+
+	const FTransform ComponentSpaceTransform = RefSkeleton.GetBoneAbsoluteTransform(BoneIndex);
+	return MeshComp->GetComponentTransform().TransformPosition(ComponentSpaceTransform.GetLocation());
+}
+// 2026.12.21 李奕勋 end
 
 void AClimbCharacter::AddKeyboardMappingContext()
 {
@@ -545,7 +571,11 @@ bool AClimbCharacter::SolveGrabConstraints(float MaxDistance)
 				continue;
 			}
 
-			const FVector ShoulderLocation = GetShoulderWorldLocation(Hand == LeftHand.Get());
+			// 2026.12.21 李奕勋 start
+			// const FVector ShoulderLocation = GetShoulderWorldLocation(Hand == LeftHand.Get());
+			/** @brief FootIK 等のアニメ補正と移動拘束が相互干渉して上下振動しないよう参照ポーズ基準の肩位置を使う。 */
+			const FVector ShoulderLocation = GetConstraintShoulderWorldLocation(Hand == LeftHand.Get());
+			// 2026.12.21 李奕勋 end
 			const FVector ArmVector = ShoulderLocation - Hand->GetGrabLocation();
 			const FVector GrabNormal = Hand->GetGrabNormal();
 
