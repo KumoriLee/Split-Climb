@@ -13,6 +13,11 @@
 #include "Lee/Component/LeeResultMovieComponent.h"
 #include "Misc/CommandLine.h"
 // 2026.12.20 李奕勋 end
+// 2026.12.21 李奕勋 start
+#include "Components/AudioComponent.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
+// 2026.12.21 李奕勋 end
 
 // 2026.12.20 李奕勋 start
 namespace
@@ -49,6 +54,13 @@ namespace
 ALeeResultGameMode::ALeeResultGameMode()
 {
 	DefaultPawnClass = nullptr;
+	// 2026.12.21 李奕勋 start
+	static ConstructorHelpers::FObjectFinder<USoundBase> BgmFinder(TEXT("/Game/BGM_SE/sb_solecism_Cue.sb_solecism_Cue"));
+	if (BgmFinder.Succeeded())
+	{
+		ResultBgmCue = BgmFinder.Object;
+	}
+	// 2026.12.21 李奕勋 end
 }
 
 FString ALeeResultGameMode::MakeOptions(float Seconds, int32 Count, bool bHardFalls)
@@ -65,6 +77,59 @@ void ALeeResultGameMode::StartPlay()
 {
 	Super::StartPlay();
 
+	// 2026.12.21 李奕勋 start
+	/** @brief 旧画面（WBP_ResultScreen）撤去に伴い、乗車券と楽曲をゲームモード側で直接生成する。 */
+	if (ResultBgmCue && !ActiveBgmComponent)
+	{
+		ActiveBgmComponent = UGameplayStatics::SpawnSound2D(this, ResultBgmCue);
+	}
+
+	const int32 ParsedSeconds = UGameplayStatics::GetIntOption(OptionsString, TEXT("ClimbSeconds"), -1);
+	const int32 ParsedCount = UGameplayStatics::GetIntOption(OptionsString, TEXT("FallCount"), -1);
+	const bool bHasOptions = ParsedSeconds >= 0 && ParsedCount >= 0;
+	const int32 Seconds = bHasOptions ? ParsedSeconds : 0;
+	const int32 Count = bHasOptions ? ParsedCount : 0;
+	const bool bHardFalls = bHasOptions ? (UGameplayStatics::GetIntOption(OptionsString, TEXT("HardFalls"), 0) != 0) : true;
+	APlayerController* Controller = UGameplayStatics::GetPlayerController(this, 0);
+	if (!Controller)
+	{
+		return;
+	}
+
+	UClass* TicketClass = ResultTicketClass.LoadSynchronous();
+	UUserWidget* Ticket = TicketClass ? CreateWidget<UUserWidget>(Controller, TicketClass) : nullptr;
+	if (UButton* Back = Ticket ? PrepareResultTicket(*Ticket, Seconds, Count, bHardFalls) : nullptr)
+	{
+		Ticket->AddToViewport();
+		if (UGameplayStatics::GetIntOption(OptionsString, TEXT("BusPreview"), 1) != 0
+			|| FParse::Param(FCommandLine::Get(), TEXT("LeeBusPreview")))
+		{
+			ULeeResultMovieComponent* Movie = NewObject<ULeeResultMovieComponent>(this);
+			Movie->RegisterComponent();
+			Movie->StartPreview(*Ticket);
+		}
+
+		Controller->bShowMouseCursor = true;
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(Back->TakeWidget());
+		Controller->SetInputMode(InputMode);
+		return;
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("Result ticket unavailable. Falling back to WBP_Result."));
+	UClass* FallbackClass = FallbackResultWidgetClass.LoadSynchronous();
+	if (ULeeResultWidget* Fallback = FallbackClass ? CreateWidget<ULeeResultWidget>(Controller, FallbackClass) : nullptr)
+	{
+		Fallback->SetResult(static_cast<float>(Seconds), Count);
+		Fallback->AddToViewport();
+		Controller->bShowMouseCursor = true;
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(Fallback->TakeWidget());
+		Controller->SetInputMode(InputMode);
+		return;
+	}
+	UE_LOG(LogTemp, Error, TEXT("Neither WBP_ResultTicket nor fallback WBP_Result could be created."));
+	/*
 	const int32 Seconds = UGameplayStatics::GetIntOption(OptionsString, TEXT("ClimbSeconds"), -1);
 	const int32 Count = UGameplayStatics::GetIntOption(OptionsString, TEXT("FallCount"), -1);
 	const bool bHardFalls = UGameplayStatics::GetIntOption(OptionsString, TEXT("HardFalls"), 0) != 0;
@@ -74,15 +139,12 @@ void ALeeResultGameMode::StartPlay()
 		return;
 	}
 
-	/** @brief レベル側の背景、楽曲、ボタン処理を残し、画面の二重生成を防ぐ。 */
 	TArray<UUserWidget*> Screens;
 	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, Screens, UUserWidget::StaticClass());
 	for (UUserWidget* Screen : Screens)
 	{
 		if (UButton* Back = Cast<UButton>(Screen->GetWidgetFromName(TEXT("Button_BackToTitle"))))
 		{
-			// 2026.12.20 李奕勋 start
-			/** @brief 乗車券の準備に成功した場合だけ、レベルが生成した画面を差し替える。 */
 			UClass* TicketClass = ResultTicketClass.LoadSynchronous();
 			UUserWidget* Ticket = TicketClass ? CreateWidget<UUserWidget>(Controller, TicketClass) : nullptr;
 			if (UButton* TicketBack = Ticket ? PrepareResultTicket(*Ticket, Seconds, Count, bHardFalls) : nullptr)
@@ -90,9 +152,6 @@ void ALeeResultGameMode::StartPlay()
 				Screen->RemoveFromParent();
 				Ticket->AddToViewport();
 				Back = TicketBack;
-				// 2026.12.20 李奕勋 start
-				// /** @brief 試写を指定した場合だけ、乗車券の背景を動画に切り替える。 */
-				/** @brief 通常クリア時と手動試写時に乗車券の背景を動画に切り替える。 */
 				if (UGameplayStatics::GetIntOption(OptionsString, TEXT("BusPreview"), 0) == 1
 					|| FParse::Param(FCommandLine::Get(), TEXT("LeeBusPreview")))
 				{
@@ -100,14 +159,12 @@ void ALeeResultGameMode::StartPlay()
 					Movie->RegisterComponent();
 					Movie->StartPreview(*Ticket);
 				}
-				// 2026.12.20 李奕勋 end
 			}
 			else
 			{
 				UE_LOG(LogTemp, Warning, TEXT("Result ticket unavailable. Using the original result screen."));
 				ULeeResultWidget::AddResultStats(*Screen, *Back, Seconds, Count, bHardFalls);
 			}
-			// 2026.12.20 李奕勋 end
 			Controller->bShowMouseCursor = true;
 			FInputModeUIOnly InputMode;
 			InputMode.SetWidgetToFocus(Back->TakeWidget());
@@ -116,5 +173,7 @@ void ALeeResultGameMode::StartPlay()
 		}
 	}
 	UE_LOG(LogTemp, Error, TEXT("Result screen with Button_BackToTitle was not found."));
+	*/
+	// 2026.12.21 李奕勋 end
 }
 // 2026.12.19 李奕勋 end

@@ -2,6 +2,12 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+// 2026.12.21 李奕勋 start
+#include "Framework/Application/SlateApplication.h"
+#include "HAL/IConsoleManager.h"
+#include "Lee/GameFramework/LeeEscapeSubsystem.h"
+#include "TimerManager.h"
+// 2026.12.21 李奕勋 end
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Components/AudioComponent.h"
 #include "Components/Button.h"
@@ -426,7 +432,82 @@ bool FLeeClimbModeTest::RunTest(const FString& Parameters)
 // 2026.12.20 李奕勋 start
 namespace LeeClimbModeTest
 {
-	/** @brief 短押しの取消、二人目からの帰還、再選択後の一人用の帰還を確認する。 */
+	// 2026.12.21 李奕勋 start
+	/** @brief UI 専用画面を含む実際の入力経路へ Esc を送る。 */
+	void SendEscape(bool bDown, bool bRepeat = false)
+	{
+		const FKeyEvent Event(EKeys::Escape, FModifierKeysState(), 0u, bRepeat, 0, 0);
+		if (bDown)
+		{
+			FSlateApplication::Get().ProcessKeyDownEvent(Event);
+		}
+		else
+		{
+			FSlateApplication::Get().ProcessKeyUpEvent(Event);
+		}
+	}
+
+	/** @brief 終了を伴うため通常の自動テストとは別の独立プロセスで実行する。 */
+	// 2026.12.21 李奕勋 start
+	// static FAutoConsoleCommandWithWorld TapEscape(
+	// 	TEXT("SplitClimb.Test.TapEscape"), TEXT("Send an Escape tap in a standalone smoke test."),
+	// 	FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+	// 	{
+	// 		if (World && World->WorldType == EWorldType::Game && FSlateApplication::IsInitialized())
+	// 		{
+	// 			UE_LOG(LogTemp, Display, TEXT("Testing Escape tap on %s"), *World->GetMapName());
+	// 			SendEscape(true);
+	// 			SendEscape(false);
+	// 		}
+	// 	}));
+	static FAutoConsoleCommandWithWorldAndArgs TapEscape(
+		TEXT("SplitClimb.Test.TapEscape"), TEXT("Send an Escape tap in a standalone smoke test (optional delay seconds)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!World || World->WorldType != EWorldType::Game || !FSlateApplication::IsInitialized())
+			{
+				return;
+			}
+			const float DelaySeconds = Args.Num() > 0 ? FMath::Max(0.f, FCString::Atof(*Args[0])) : 0.f;
+			auto Trigger = [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+			{
+				if (UWorld* LiveWorld = WeakWorld.Get(); LiveWorld && FSlateApplication::IsInitialized())
+				{
+					UE_LOG(LogTemp, Display, TEXT("Testing Escape tap on %s"), *LiveWorld->GetMapName());
+					SendEscape(true);
+					SendEscape(false);
+				}
+			};
+			if (DelaySeconds > 0.f)
+			{
+				/** @brief 実機の PumpMessages 同様に ActorTick より前で Esc を送り、終了時の退避誤発動を再現する。 */
+				const double TriggerAt = FPlatformTime::Seconds() + DelaySeconds;
+				TSharedRef<FDelegateHandle> Handle = MakeShared<FDelegateHandle>();
+				*Handle = FWorldDelegates::OnWorldPreActorTick.AddLambda(
+					[WeakWorld = TWeakObjectPtr<UWorld>(World), TriggerAt, Handle, Trigger](UWorld* TickWorld, ELevelTick, float)
+					{
+						if (!WeakWorld.IsValid())
+						{
+							FWorldDelegates::OnWorldPreActorTick.Remove(*Handle);
+							return;
+						}
+						if (TickWorld == WeakWorld.Get() && FPlatformTime::Seconds() >= TriggerAt)
+						{
+							FWorldDelegates::OnWorldPreActorTick.Remove(*Handle);
+							Trigger();
+						}
+					});
+			}
+			else
+			{
+				Trigger();
+			}
+		}));
+	// 2026.12.21 李奕勋 end
+
+	// /** @brief 短押しの取消、二人目からの帰還、再選択後の一人用の帰還を確認する。 */
+	/** @brief 長押しの途中解除、二人目からの帰還、再選択後の一人用の帰還を確認する。 */
+	// 2026.12.21 李奕勋 end
 	class FReturnHold final : public IAutomationLatentCommand
 	{
 	public:
@@ -451,6 +532,15 @@ namespace LeeClimbModeTest
 				{
 					return !Test.TestTrue(TEXT("No early return"), Step == EStep::Press);
 				}
+				// 2026.12.21 李奕勋 start
+				if (Round == 2)
+				{
+					SendEscape(true, true);
+					const auto* Escape = World->GetSubsystem<ULeeEscapeSubsystem>();
+					Test.TestTrue(TEXT("Repeat after travel cannot arm quit"), Escape && !Escape->IsTapPending());
+					SendEscape(false);
+				}
+				// 2026.12.21 李奕勋 end
 				if (!Test.TestEqual(TEXT("One player at title"), Players, 1) || Round == 2)
 				{
 					return true;
@@ -478,13 +568,26 @@ namespace LeeClimbModeTest
 			switch (Step)
 			{
 			case EStep::Press:
-				SendKey(0, EKeys::Escape, true);
+				// 2026.12.21 李奕勋 start
+				// SendKey(0, EKeys::Escape, true);
+				SendEscape(true);
+				if (const auto* Escape = World->GetSubsystem<ULeeEscapeSubsystem>();
+					!Test.TestTrue(TEXT("Escape press arms tap"), Escape && Escape->IsTapPending()))
+				{
+					return true;
+				}
+				// 2026.12.21 李奕勋 end
 				Step = Round == 0 ? EStep::Cancel : EStep::Hold;
 				break;
 			case EStep::Cancel:
 				if (HUD->GetReturnProgress() >= 0.25f)
 				{
-					SendKey(0, EKeys::Escape, false);
+					// 2026.12.21 李奕勋 start
+					// SendKey(0, EKeys::Escape, false);
+					SendEscape(true, true);
+					Test.TestFalse(TEXT("Repeat cannot restart tap"), World->GetSubsystem<ULeeEscapeSubsystem>()->IsTapPending());
+					SendEscape(false);
+					// 2026.12.21 李奕勋 end
 					Step = EStep::Released;
 				}
 				break;
