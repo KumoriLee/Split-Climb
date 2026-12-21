@@ -6,6 +6,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
 #include "Lee/GameFramework/LeeEscapeSubsystem.h"
+#include "TimerManager.h"
 // 2026.12.21 李奕勋 end
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Components/AudioComponent.h"
@@ -447,17 +448,62 @@ namespace LeeClimbModeTest
 	}
 
 	/** @brief 終了を伴うため通常の自動テストとは別の独立プロセスで実行する。 */
-	static FAutoConsoleCommandWithWorld TapEscape(
-		TEXT("SplitClimb.Test.TapEscape"), TEXT("Send an Escape tap in a standalone smoke test."),
-		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+	// 2026.12.21 李奕勋 start
+	// static FAutoConsoleCommandWithWorld TapEscape(
+	// 	TEXT("SplitClimb.Test.TapEscape"), TEXT("Send an Escape tap in a standalone smoke test."),
+	// 	FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+	// 	{
+	// 		if (World && World->WorldType == EWorldType::Game && FSlateApplication::IsInitialized())
+	// 		{
+	// 			UE_LOG(LogTemp, Display, TEXT("Testing Escape tap on %s"), *World->GetMapName());
+	// 			SendEscape(true);
+	// 			SendEscape(false);
+	// 		}
+	// 	}));
+	static FAutoConsoleCommandWithWorldAndArgs TapEscape(
+		TEXT("SplitClimb.Test.TapEscape"), TEXT("Send an Escape tap in a standalone smoke test (optional delay seconds)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
-			if (World && World->WorldType == EWorldType::Game && FSlateApplication::IsInitialized())
+			if (!World || World->WorldType != EWorldType::Game || !FSlateApplication::IsInitialized())
 			{
-				UE_LOG(LogTemp, Display, TEXT("Testing Escape tap on %s"), *World->GetMapName());
-				SendEscape(true);
-				SendEscape(false);
+				return;
+			}
+			const float DelaySeconds = Args.Num() > 0 ? FMath::Max(0.f, FCString::Atof(*Args[0])) : 0.f;
+			auto Trigger = [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+			{
+				if (UWorld* LiveWorld = WeakWorld.Get(); LiveWorld && FSlateApplication::IsInitialized())
+				{
+					UE_LOG(LogTemp, Display, TEXT("Testing Escape tap on %s"), *LiveWorld->GetMapName());
+					SendEscape(true);
+					SendEscape(false);
+				}
+			};
+			if (DelaySeconds > 0.f)
+			{
+				/** @brief 実機の PumpMessages 同様に ActorTick より前で Esc を送り、終了時の退避誤発動を再現する。 */
+				const double TriggerAt = FPlatformTime::Seconds() + DelaySeconds;
+				TSharedRef<FDelegateHandle> Handle = MakeShared<FDelegateHandle>();
+				*Handle = FWorldDelegates::OnWorldPreActorTick.AddLambda(
+					[WeakWorld = TWeakObjectPtr<UWorld>(World), TriggerAt, Handle, Trigger](UWorld* TickWorld, ELevelTick, float)
+					{
+						if (!WeakWorld.IsValid())
+						{
+							FWorldDelegates::OnWorldPreActorTick.Remove(*Handle);
+							return;
+						}
+						if (TickWorld == WeakWorld.Get() && FPlatformTime::Seconds() >= TriggerAt)
+						{
+							FWorldDelegates::OnWorldPreActorTick.Remove(*Handle);
+							Trigger();
+						}
+					});
+			}
+			else
+			{
+				Trigger();
 			}
 		}));
+	// 2026.12.21 李奕勋 end
 
 	// /** @brief 短押しの取消、二人目からの帰還、再選択後の一人用の帰還を確認する。 */
 	/** @brief 長押しの途中解除、二人目からの帰還、再選択後の一人用の帰還を確認する。 */

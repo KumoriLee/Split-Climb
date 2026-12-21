@@ -41,6 +41,9 @@ public:
 			if (bQuit && World.IsValid())
 			{
 				UKismetSystemLibrary::QuitGame(World.Get(), nullptr, EQuitPreference::Quit, false);
+				// 2026.12.21 李奕勋 start
+				return true;
+				// 2026.12.21 李奕勋 end
 			}
 		}
 		return false;

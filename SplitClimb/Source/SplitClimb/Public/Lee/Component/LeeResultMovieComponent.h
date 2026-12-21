@@ -44,6 +44,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UObject> Still;
 
+	// 2026.12.21 李奕勋 start
+	/** @brief 動画再生前および再生失敗時に復元する背景色。 */
+	FLinearColor StillColor = FLinearColor(0.015f, 0.025f, 0.035f, 1.f);
+	// 2026.12.21 李奕勋 end
+
 	TWeakObjectPtr<UImage> Background;
 	TWeakObjectPtr<UWidget> Placement;
 	FAnchors StillAnchors;

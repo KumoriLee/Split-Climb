@@ -29,6 +29,9 @@ void ULeeResultMovieComponent::StartPreview(UUserWidget& Screen)
 	Placement = Ticket;
 	Background = Image;
 	Still = Image->GetBrush().GetResourceObject();
+	// 2026.12.21 李奕勋 start
+	StillColor = Image->GetColorAndOpacity();
+	// 2026.12.21 李奕勋 end
 	StillAnchors = Slot->GetAnchors();
 	Player = NewObject<UMediaPlayer>(this);
 	Player->PlayOnOpen = true;
@@ -53,6 +56,14 @@ void ULeeResultMovieComponent::StartPreview(UUserWidget& Screen)
 void ULeeResultMovieComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTick)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTick);
+	// 2026.12.21 李奕勋 start
+	/** @brief 終了処理中に ElectraPlayer が閉じた場合は退避背景へ戻さない。 */
+	if (IsEngineExitRequested())
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
+	// 2026.12.21 李奕勋 end
 	UImage* Image = Background.Get();
 	UWidget* Ticket = Placement.Get();
 	// 2026.12.20 李奕勋 start
@@ -77,6 +88,10 @@ void ULeeResultMovieComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 			return;
 		}
 		Image->SetBrushResourceObject(Movie);
+		// 2026.12.21 李奕勋 start
+		/** @brief 背景の暗色乗算を外し、動画を本来の色味で表示する。 */
+		Image->SetColorAndOpacity(FLinearColor::White);
+		// 2026.12.21 李奕勋 end
 		CastChecked<UCanvasPanelSlot>(Ticket->Slot)->SetAnchors(FAnchors(.58333f, .53457f, .95833f, .94198f));
 		bShowingMovie = true;
 		UE_LOG(LogTemp, Display, TEXT("Result movie: %dx%d, loop=%d"), Movie->GetWidth(), Movie->GetHeight(), Player->IsLooping());
@@ -108,6 +123,9 @@ void ULeeResultMovieComponent::RestoreStill()
 	if (UImage* Image = Background.Get())
 	{
 		Image->SetBrushResourceObject(Still);
+		// 2026.12.21 李奕勋 start
+		Image->SetColorAndOpacity(Still ? StillColor : FLinearColor(0.015f, 0.025f, 0.035f, 1.f));
+		// 2026.12.21 李奕勋 end
 		Image->SetRenderScale(FVector2D(1.f));
 		Image->SetRenderOpacity(1.f);
 	}

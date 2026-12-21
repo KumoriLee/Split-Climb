@@ -5,6 +5,9 @@
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
+// 2026.12.21 李奕勋 start
+#include "Components/CanvasPanelSlot.h"
+// 2026.12.21 李奕勋 end
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
@@ -65,8 +68,18 @@ namespace LeeResultMovieTest
 				}
 				auto* Ticket = Screen->GetWidgetFromName(TEXT("TicketPlacement"));
 				auto* ReturnButton = Cast<UButton>(Screen->GetWidgetFromName(TEXT("Button_BackToTitle")));
-				Test.TestTrue(TEXT("Still backdrop restored"), Image && Image->GetBrush().GetResourceObject()
-					&& Image->GetRenderOpacity() == 1.f);
+				// 2026.12.21 李奕勋 start
+				/** @brief 旧静止画（Result）撤去後は、単色背景と元の乗車券アンカーへ安全に退避することを確認する。 */
+				// Test.TestTrue(TEXT("Still backdrop restored"), Image && Image->GetBrush().GetResourceObject()
+				// 	&& Image->GetRenderOpacity() == 1.f);
+				const FLinearColor ExpectedFallbackColor(0.015f, 0.025f, 0.035f, 1.f);
+				Test.TestTrue(TEXT("Solid fallback backdrop restored"), Image && !Image->GetBrush().GetResourceObject()
+					&& Image->GetRenderOpacity() == 1.f
+					&& Image->GetColorAndOpacity().Equals(ExpectedFallbackColor, 0.005f));
+				const auto* TicketSlot = Ticket ? Cast<UCanvasPanelSlot>(Ticket->Slot) : nullptr;
+				Test.TestTrue(TEXT("Fallback ticket anchors restored"), TicketSlot
+					&& TicketSlot->GetAnchors().Minimum.X < 0.3f && TicketSlot->GetAnchors().Maximum.X < 0.8f);
+				// 2026.12.21 李奕勋 end
 				Test.TestTrue(TEXT("Fallback ticket visible"), Ticket && Ticket->GetRenderOpacity() == 1.f);
 				if (!Test.TestTrue(TEXT("Fallback return button"), ReturnButton && ReturnButton->HasAnyUserFocus()
 					&& ReturnButton->OnClicked.IsBound()))
