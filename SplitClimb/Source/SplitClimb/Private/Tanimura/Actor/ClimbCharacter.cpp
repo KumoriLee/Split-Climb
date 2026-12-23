@@ -589,7 +589,18 @@ bool AClimbCharacter::SolveGrabConstraints(float MaxDistance)
 			// 腕の長さを超えた分だけ体を掌へ引き戻す
 			if (PlanarDistance > PlanarMax && PlanarDistance > KINDA_SMALL_NUMBER) {
 				const FVector OutwardDirection = PlanarOffset / PlanarDistance;
-				AddActorWorldOffset(OutwardDirection * (PlanarMax - PlanarDistance), true, nullptr, ETeleportType::None);
+				const FVector Correction = OutwardDirection * (PlanarMax - PlanarDistance);
+
+				// 床着地中は下向き成分が床に阻まれて横方向の補正も止まるため、水平と垂直に分けて適用する
+				const FVector HorizontalCorrection(Correction.X, Correction.Y, 0.0);
+				if (!HorizontalCorrection.IsNearlyZero()) {
+					AddActorWorldOffset(HorizontalCorrection, true, nullptr, ETeleportType::None);
+				}
+
+				const FVector VerticalCorrection(0.0, 0.0, Correction.Z);
+				if (!VerticalCorrection.IsNearlyZero()) {
+					AddActorWorldOffset(VerticalCorrection, true, nullptr, ETeleportType::None);
+				}
 
 				// 外向きの速度成分を取り除き、掴んだ点を中心とする運動を残す
 				const double OutwardSpeed = FVector::DotProduct(GrabVelocity, OutwardDirection);
